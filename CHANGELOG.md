@@ -168,6 +168,27 @@ All notable user-visible changes are recorded here. The format follows
   `sleep SECONDS...` (`qk_nanosleep`), all with `usage:`/`name: error`
   diagnostics. `PROGS` is now the 13 tools
   `sh echo cat ls rm mkdir kill cp touch head wc grep sleep`.
+- Package manager prototype (M3 slice 2.0 / `qpm`): `tools/mkpkg.py` builds a
+  demo repository under `/repo` in the initrd — `index.json` (format 1,
+  package `hello` 1.0.0, arch x86_64, `sha256` of the `.qpk`,
+  `payload_sha256`, size) and `pool/hello/hello-1.0.0-x86_64.qpk`, a POSIX
+  ustar archive with `meta.json` first and
+  `payload/{usr/bin/qhello,usr/share/qhello.txt}` (the installed `qhello` is
+  the embedded `/bin/hello` ELF). New userland program
+  `qpm [-r REPO] list|info NAME|install NAME|remove NAME`
+  (`qiming-userland/programs/qpm.c`): parses the index, verifies the SHA-256
+  of the `.qpk` against the index and the `payload_sha256` from `meta.json`,
+  checks every ustar header checksum and `meta.json` name, rejects unsafe
+  member paths (absolute, `.`, `..`), creates directories under the ramfs
+  root, installs the payload files, records `NAME VERSION` in
+  `/var/lib/qpm/installed` and the file list in `/var/lib/qpm/NAME.files`;
+  `remove` unlinks the recorded files and updates the records. Uncompressed
+  ustar archives and local directory repositories are supported; gzip, HTTP
+  repositories, signatures, dependency resolution and install scripts are
+  still to come. `qpm` is the 14th userland program.
+  Implementation fix: the file-list record path was first built as
+  `/var/lib/qpm/NAME/.files` (the `make_path` helper inserted a `/` before the
+  `.files` suffix); the suffix is now part of the file name.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -190,18 +211,24 @@ All notable user-visible changes are recorded here. The format follows
   the coreutils (`cp`, `touch`, `head`, `wc`, `grep`, `sleep`: copy/read back,
   empty file visible in `ls`, `sh` writing a three-line file with
   redirections, `head -n 2`, `wc -l`, matching and non-matching `grep` exit
-  statuses, and a `sleep 1` that takes about a second);
-  defaults to `-m 2048M` (128 checks; `QEMU_MEM=1536M` gives 127,
-  `QEMU_MEM=1024M` gives 126), and CI runs the 2048M and 1536M matrices.
+  statuses, and a `sleep 1` that takes about a second) and the package
+  manager (`qpm list` empty, `qpm install hello` from `/repo`, `/usr/bin/qhello`
+  running from the ramfs, `sh -c "cat /usr/share/qhello.txt"`, `qpm list`
+  showing `hello 1.0.0`, `qpm install nosuch` failing with status 1, and
+  `qpm remove hello` removing `/usr/bin/qhello`);
+  defaults to `-m 2048M` (135 checks; `QEMU_MEM=1536M` gives 134,
+  `QEMU_MEM=1024M` gives 133), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/etc/motd` plus
   `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
-  `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`, `/bin/grep`
-  and `/bin/sleep` when `qiming-userland` is present (18 files; the boot log
-  reports `ramfs mounted at / (18 files, ...)`, or 5 without the userland
-  checkout).
+  `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`, `/bin/grep`,
+  `/bin/sleep` and `/bin/qpm` when `qiming-userland` is present, plus the
+  demo repository `/repo/index.json` and
+  `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (21 files; the boot log reports
+  `ramfs mounted at / (21 files, ...)`, or 7 without the userland checkout).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `tools/mkfs.py` QFS1 data disk image builder,
+  `tools/mkpkg.py` `.qpk`/repository builder (the `/repo` demo),
   `scripts/test.py` headless QEMU test suite,
   `scripts/screenshot.sh` headless VGA capture, `scripts/ppm2png.py`,
   `tools/setup-server.sh`, `tools/add-spdx.sh`, `kernel/userprog.asm` embeds
@@ -267,7 +294,8 @@ All notable user-visible changes are recorded here. The format follows
   only the file's `size` bytes).
 - `scripts/test.py`: two truncation checks compared against literal
   backslash-`r`-backslash-`n` instead of CRLF; the ramfs boot check now
-  accepts 5, 12 or 18 files so the QFS boot checks run in every configuration.
+  accepts 5, 7, 11, 12, 18 or 21 files so the boot checks run in every
+  configuration.
 - `user/sigtest.c`: an escaped `\"\/etc\"` literal produced a multi-character
   constant warning; the test string is now `"/etc"`.
 

@@ -26,8 +26,10 @@ kernel and its distributions follow.
   mappings for user processes, and userland programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
-  `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `wc`, `grep`, `sleep`, packed
-  into the initrd as `/bin/*`) work today
+  `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `wc`, `grep`, `sleep`, `qpm` —
+  a package-manager prototype that installs/removes the demo `hello` package
+  from the `/repo` repository embedded in the initrd — packed into the initrd
+  as `/bin/*`) work today
   (v0.1 not released yet)
 
 ## Repository layout
@@ -44,7 +46,9 @@ user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
             checks), fault.c (crash demo) with their linker script
 include/uapi/qiming/  public user/kernel ABI headers
 tools/      mkimage.py (disk image builder), mkinitrd.py (ramfs builder),
-            mkfs.py (QFS1 data disk image), setup-server.sh (dev box setup)
+            mkfs.py (QFS1 data disk image), mkpkg.py (`.qpk` package and
+            repository builder, used for the `/repo` demo), setup-server.sh
+            (dev box setup)
 scripts/    test.py (headless QEMU test suite), screenshot.sh (headless VGA
             capture), ppm2png.py (screenshot convert)
 docs/       architecture, boot protocol, syscall ABI, release and distro model
@@ -73,7 +77,7 @@ Documentation:
 - [docs/syscall-abi.md](docs/syscall-abi.md) — user/kernel ABI (v1 draft, process, file and signal syscalls implemented)
 - [docs/open-source-model.md](docs/open-source-model.md) — releases, distributions,
   governance and how to fork
-- [docs/package-format.md](docs/package-format.md) — `.qpk` package format draft
+- [docs/package-format.md](docs/package-format.md) — `.qpk` package format and `qpm` prototype
 - [docs/roadmap.md](docs/roadmap.md) — milestones M0–M5 and release criteria
 - [docs/testing.md](docs/testing.md) — QEMU test suite and boot debugging
 - [CHANGELOG.md](CHANGELOG.md) — user-visible changes
@@ -84,16 +88,18 @@ The System V ABI used by the kernel is specified in
 [docs/syscall-abi.md](docs/syscall-abi.md); the shared headers live under
 [include/uapi/qiming/](include/uapi/qiming/). The userland utilities —
 `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `wc`,
-`grep`, `sleep` on a small freestanding C
+`grep`, `sleep`, `qpm` on a small freestanding C
 library — are developed in the separate repository
 [qiming-userland](https://github.com/917854188/qiming-userland). Clone it
 next to the kernel tree (`../qiming-userland`, or point `USERLAND_DIR` at it)
 and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`,
 `/bin/mkdir`, `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`,
-`/bin/grep` and `/bin/sleep` into the initrd; the shell command `run /bin/sh`
-then starts the ring-3 shell. The embedded `/bin/heaptest` (no userland
-checkout needed) exercises `brk`, `mmap` and `munmap` from ring 3: run
-`run /bin/heaptest` in the shell. The
+`/bin/grep`, `/bin/sleep` and `/bin/qpm` into the initrd; the shell command
+`run /bin/sh` then starts the ring-3 shell. The embedded `/bin/heaptest` (no
+userland checkout needed) exercises `brk`, `mmap` and `munmap` from ring 3:
+run `run /bin/heaptest` in the shell. The initrd also carries the `/repo`
+demo repository; `run /bin/qpm install hello` installs `/usr/bin/qhello` and
+`/usr/share/qhello.txt` into the ramfs. The
 kernel still runs its own serial shell for debugging and tests.
 
 ## Contributing

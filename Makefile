@@ -30,7 +30,7 @@ USER_LDFLAGS := -nostdlib -static -z max-page-size=0x1000 --build-id=none -T use
 # /bin/{sh,echo,cat,ls} in the initrd; without it the initrd only contains
 # the small programs built from this tree.
 USERLAND_DIR ?= ../qiming-userland
-USERLAND_PROGS := sh echo cat ls rm mkdir kill cp touch head wc grep sleep
+USERLAND_PROGS := sh echo cat ls rm mkdir kill cp touch head wc grep sleep qpm
 ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)
 USERLAND_BINS := $(addprefix $(BUILD)/initrd/root/bin/,$(USERLAND_PROGS))
 else
@@ -102,7 +102,17 @@ $(BUILD)/initrd/root/etc/motd:
 	@mkdir -p $(dir $@)
 	printf 'QimingOS 0.1.0 -- hello from the ramfs\n' > $@
 
-$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/bin/sigtest $(BUILD)/initrd/root/bin/heaptest $(BUILD)/initrd/root/etc/motd $(USERLAND_BINS)
+# Demo package repository for qpm: /repo/index.json + /repo/pool/hello/hello-1.0.0-x86_64.qpk
+# (docs/package-format.md). The payload is the /bin/hello ELF plus a text file.
+$(BUILD)/repo/hello.txt:
+	@mkdir -p $(dir $@)
+	printf 'qiming package hello 1.0.0\\n' > $@
+
+$(BUILD)/initrd/root/repo/pool/hello/hello-1.0.0-x86_64.qpk: tools/mkpkg.py $(BUILD)/user/hello.elf $(BUILD)/repo/hello.txt
+	@mkdir -p $(dir $@)
+	$(PYTHON) tools/mkpkg.py $(BUILD)/initrd/root/repo hello 1.0.0 x86_64 "Example QimingOS package" $(BUILD)/user/hello.elf:usr/bin/qhello $(BUILD)/repo/hello.txt:usr/share/qhello.txt
+
+$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/bin/sigtest $(BUILD)/initrd/root/bin/heaptest $(BUILD)/initrd/root/etc/motd $(BUILD)/initrd/root/repo/pool/hello/hello-1.0.0-x86_64.qpk $(USERLAND_BINS)
 	$(PYTHON) tools/mkinitrd.py $@ $(BUILD)/initrd/root
 
 ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)

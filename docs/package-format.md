@@ -1,8 +1,13 @@
 # QimingOS Package Format (`.qpk`) — draft
 
-Status: **planned**, not implemented yet. The goal is a format simple enough
-that every distribution and third-party tool can implement it in an afternoon
-while still being safe and verifiable.
+Status: **prototype implemented** (M3 slice 2.0): `tools/mkpkg.py` builds a
+repository with uncompressed ustar `.qpk` files, and the `qpm` utility in
+`qiming-userland` lists, installs and removes packages from a local directory
+repository (the demo repository is packed into the initrd as `/repo`, demo
+package `hello` 1.0.0). Gzip compression, HTTP repositories, signatures,
+dependency resolution and install scripts are not implemented yet. The goal
+is a format simple enough that every distribution and third-party tool can
+implement it in an afternoon while still being safe and verifiable.
 
 ## Container
 
@@ -57,10 +62,26 @@ pool/<name>/<name>-<version>-<arch>.qpk
 index.json.sig    optional detached signature over index.json
 ```
 
-`qpm` (the package manager, planned) fetches `index.json`, resolves
+`qpm` (the package manager prototype) fetches `index.json`, resolves
 dependencies, downloads packages from `pool/`, verifies the SHA-256 in the
 index, and installs atomically. Distributions may host their own index; the
 format is not tied to any upstream repository or URL.
+
+### Prototype (`qpm`, M3 slice 2.0)
+
+`qpm [-r REPO] list | info NAME | install NAME | remove NAME` (default
+`REPO=/repo`). `index.json` entries in the prototype index carry the SHA-256
+of the complete `.qpk` file as a `"sha256"` key. `install` reads the index,
+reads `pool/<name>/<name>-<version>-<arch>.qpk`, checks the index `sha256`,
+validates every ustar header checksum, checks that `meta.json` names the same
+package and that its `payload_sha256` matches the concatenated payload data,
+rejects unsafe member paths (absolute paths, `.` or `..` components), creates
+directories under the ramfs root, writes the payload files, records
+`<name> <version>` in `/var/lib/qpm/installed` and the installed files in
+`/var/lib/qpm/<name>.files`. `remove` unlinks the recorded files and drops the
+records. Only uncompressed ustar archives and local directory repositories are
+supported; gzip, HTTP, signatures, dependency resolution and install scripts
+are planned.
 
 ## Stability
 

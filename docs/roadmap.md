@@ -90,7 +90,15 @@ counts, multi-file totals), `grep [-vn]` (substring line matching, exit 0/1/2)
 and `sleep` (nanoseconds); the initrd now carries 18 files with the userland
 (`/bin/{sh,echo,cat,ls,rm,mkdir,kill,cp,touch,head,wc,grep,sleep}` plus the
 five embedded entries) and the suite passes 128/128 checks at 2 GiB, 127/127
-at 1536M and 126/126 at 1024M. Not yet: signal handlers and `ioctl`,
+at 1536M and 126/126 at 1024M. Slice 2.0 is the first `qpm` package-manager
+prototype: `tools/mkpkg.py` builds a demo repository under `/repo` in the
+initrd (`index.json` plus `pool/hello/hello-1.0.0-x86_64.qpk`, a ustar archive
+with `meta.json` first and a payload), and the userland `qpm` utility
+(`list`/`info`/`install`/`remove`) verifies the index SHA-256, the ustar
+headers and the payload SHA-256, installs the payload under the ramfs root
+and records packages in `/var/lib/qpm/`; the initrd now carries 21 files with
+the userland and the suite passes 135/135 checks at 2 GiB, 134/134 at 1536M
+and 133/133 at 1024M. Not yet: signal handlers and `ioctl`,
 and the kernel shell being replaced by `/bin/sh` running as pid 1 in
 ring 3.
 
@@ -116,9 +124,12 @@ ring 3.
   signal handlers/sigaction, basic line discipline; VGA framebuffer mode
   option. (Basic `kill` delivery from slice 1.7 is done; handlers and `SIGINT`
   from the keyboard are still open.)
-- `qpm` package manager prototype implementing `docs/package-format.md`.
+- `qpm` package manager prototype implementing `docs/package-format.md`
+  (**done, slice 2.0**: `tools/mkpkg.py`, demo repository `/repo` in the
+  initrd, `qpm list|info|install|remove` with SHA-256 and ustar validation,
+  `/var/lib/qpm` records; local uncompressed repositories only).
 - Exit criteria: read/write files on disk across reboot (QFS: done); install a
-  `.qpk` from local repo in QEMU; all tests green.
+  `.qpk` from local repo in QEMU (done, slice 2.0); all tests green.
 
 ## M4 — Distribution readiness, v0.1.0
 

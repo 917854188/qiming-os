@@ -73,7 +73,18 @@ too: `run /bin/cp /etc/motd /tmpcopy.txt` then `run /bin/cat /tmpcopy.txt`
 redirected builtin), `run /bin/head -n 2 /lines.txt` (first two lines only),
 `run /bin/wc -l /lines.txt` (`3 /lines.txt`), `run /bin/grep two /lines.txt`
 (status 0) and `run /bin/grep missing /lines.txt` (status 1), and
-`run /bin/sleep 1` (the host measures about a second).
+`run /bin/sleep 1` (the host measures about a second). The package manager is
+exercised against the demo repository embedded in the initrd as `/repo`
+(`index.json` plus `pool/hello/hello-1.0.0-x86_64.qpk`, built by
+`tools/mkpkg.py`): `run /bin/qpm list` (nothing installed yet),
+`run /bin/qpm install hello` (verifies the index SHA-256, the ustar headers,
+`meta.json` and the payload SHA-256, then installs `/usr/bin/qhello` and
+`/usr/share/qhello.txt`), `run /usr/bin/qhello` (the installed program runs
+from the ramfs: `hello: from execve, argc=1`), `sh -c "cat
+/usr/share/qhello.txt"`, `run /bin/qpm list` (shows `hello 1.0.0`),
+`run /bin/qpm install nosuch` (`package not found`, status 1) and
+`run /bin/qpm remove hello` followed by `run /bin/ls /usr/bin` (the payload
+files and the installed record are gone).
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -97,10 +108,10 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 128 checks (with userland; 79 without). Set `QEMU_MEM` to run another
+reports 135 checks (with userland; 79 without). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(127 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (126 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(134 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (133 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with
@@ -112,12 +123,16 @@ user-space programs come from a sibling checkout of
 [qiming-userland](https://github.com/917854188/qiming-userland):
 `Makefile` builds `$(USERLAND_DIR)` (default `../qiming-userland`) and packs
 `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
-`/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`, `/bin/grep` and
-`/bin/sleep` into the initrd (18 ramfs files); without that checkout it silently builds the
-kernel with only the embedded programs (5 ramfs files). The same `Makefile`
+`/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`, `/bin/grep`,
+`/bin/sleep` and `/bin/qpm` into the initrd (21 ramfs files including the
+`/repo` demo repository); without that checkout it silently builds the
+kernel with only the embedded programs plus the `/repo` demo (7 ramfs files).
+The same `Makefile`
 builds `build/data.img` (QFS1, 64 entries × 64 KiB, 512 KiB data area) with
 `tools/mkfs.py`; `make run` attaches it as the second IDE disk so the shell
-starts with `/disk` mounted.
+starts with `/disk` mounted. `tools/mkpkg.py` builds the `/repo` demo
+repository (`hello` 1.0.0: `index.json` and
+`pool/hello/hello-1.0.0-x86_64.qpk`).
 
 ## Debugging boot problems
 

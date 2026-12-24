@@ -167,10 +167,11 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(18 files" in boot or "(12 files" in boot or "(11 files" in boot
+              and ("(21 files" in boot or "(20 files" in boot or "(18 files" in boot
+                   or "(12 files" in boot or "(11 files" in boot or "(7 files" in boot
                    or "(5 files" in boot or "(4 files" in boot), boot)
-        has_userland = ("(18 files" in boot or "(12 files" in boot
-                        or "(11 files" in boot)
+        has_userland = ("(21 files" in boot or "(20 files" in boot or "(18 files" in boot
+                        or "(12 files" in boot or "(11 files" in boot)
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
               and "ata0 (" in boot, boot)
@@ -690,6 +691,56 @@ def main():
             check("coreutils: sleep pauses for about a second",
                   "run: pid %d exited with status 0" % (cp_pid + 12) in out
                   and elapsed >= 0.7, out)
+
+            # qpm package manager: install the "hello" demo package from the
+            # embedded repository at /repo, run its program, read its data
+            # file, list it, reject an unknown package and remove it again.
+            # Pid accounting: sleep was cp_pid+12, so qpm starts at cp_pid+13.
+            qpm_pid = cp_pid + 13
+            out = s.command("run /bin/qpm list", timeout=15.0)
+            check("qpm: list starts with no packages installed",
+                  "qpm: no packages installed" in out
+                  and "run: pid %d exited with status 0" % qpm_pid in out, out)
+
+            out = s.command("run /bin/qpm install hello", timeout=20.0)
+            check("qpm: installs the hello package from the embedded repository",
+                  "qpm: installed hello 1.0.0 (2 files," in out
+                  and "run: pid %d exited with status 0" % (qpm_pid + 1) in out,
+                  out)
+
+            out = s.command("run /usr/bin/qhello", timeout=15.0)
+            check("qpm: installed program runs in ring 3",
+                  "hello: from execve, argc=1" in out
+                  and "run: pid %d exited with status 0" % (qpm_pid + 2) in out,
+                  out)
+
+            out = s.command('run /bin/sh -c "cat /usr/share/qhello.txt"',
+                            timeout=15.0)
+            check("qpm: installed data file is readable",
+                  "qiming package hello 1.0.0" in out
+                  and "run: pid %d exited with status 0" % (qpm_pid + 3) in out,
+                  out)
+
+            out = s.command("run /bin/qpm list", timeout=15.0)
+            check("qpm: list shows the installed package",
+                  "hello 1.0.0" in out
+                  and "run: pid %d exited with status 0" % (qpm_pid + 5) in out,
+                  out)
+
+            out = s.command("run /bin/qpm install nosuch", timeout=15.0)
+            check("qpm: unknown package is rejected",
+                  "qpm: nosuch: package not found" in out
+                  and "run: pid %d exited with status 1" % (qpm_pid + 6) in out,
+                  out)
+
+            out = s.command("run /bin/qpm remove hello", timeout=15.0)
+            out2 = s.command("run /bin/ls /usr/bin", timeout=15.0)
+            check("qpm: remove deletes the installed files",
+                  "qpm: removed hello 1.0.0" in out
+                  and "qhello" not in out2
+                  and "run: pid %d exited with status 0" % (qpm_pid + 7) in out
+                  and "run: pid %d exited with status 0" % (qpm_pid + 8) in out2,
+                  out + out2)
 
         # Final test: deliberate panic prints a diagnostic and halts the CPU.
         start = s.cursor
