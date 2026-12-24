@@ -188,6 +188,8 @@ int qfs_file_create(const char *name)
     strncpy(e->name, name, QFS_NAME_MAX - 1);
     e->used = 1;
     int r = table_store();
+    if (r != 0)
+        memset(e, 0, sizeof(*e)); /* keep memory in step with the disk */
     irq_restore(flags);
     return r;
 }
@@ -202,10 +204,13 @@ int qfs_file_truncate(const char *name)
         irq_restore(flags);
         return -1;
     }
+    struct qfs_entry old = *e;
     e->size = 0;
     e->start = 0;
     e->blocks = 0;
     int r = table_store();
+    if (r != 0)
+        *e = old;
     irq_restore(flags);
     return r;
 }
@@ -225,10 +230,13 @@ int qfs_file_store(const char *name, const u8 *data, u64 size)
         return -1;
     }
     if (size == 0) {
+        struct qfs_entry old = *e;
         e->size = 0;
         e->start = 0;
         e->blocks = 0;
         int r = table_store();
+        if (r != 0)
+            *e = old;
         irq_restore(flags);
         return r;
     }
@@ -261,10 +269,18 @@ int qfs_file_store(const char *name, const u8 *data, u64 size)
         irq_restore(flags);
         return -1;
     }
+    u32 old_size = e->size;
+    u32 old_start = e->start;
+    u32 old_blocks = e->blocks;
     e->size = (u32)size;
     e->start = run;
     e->blocks = need;
     r = table_store();
+    if (r != 0) {
+        e->size = old_size;
+        e->start = old_start;
+        e->blocks = old_blocks;
+    }
     irq_restore(flags);
     return r;
 }
@@ -279,8 +295,35 @@ int qfs_file_remove(const char *name)
         irq_restore(flags);
         return -1;
     }
+    struct qfs_entry old = *e;
     memset(e, 0, sizeof(*e));
     int r = table_store();
+    if (r != 0)
+        *e = old;
+    irq_restore(flags);
+    return r;
+}
+
+int qfs_file_rename(const char *old_name, const char *new_name)
+{
+    if (!qfs_mounted() || !name_valid(old_name) || !name_valid(new_name))
+        return -1;
+    u64 flags = irq_save();
+    struct qfs_entry *e = entry_find(old_name);
+    if (!e || entry_find(new_name)) {
+        irq_restore(flags);
+        return -1;
+    }
+    char old_name_buf[QFS_NAME_MAX];
+    memset(old_name_buf, 0, sizeof(old_name_buf));
+    strncpy(old_name_buf, e->name, QFS_NAME_MAX - 1);
+    memset(e->name, 0, sizeof(e->name));
+    strncpy(e->name, new_name, QFS_NAME_MAX - 1);
+    int r = table_store();
+    if (r != 0) {
+        memset(e->name, 0, sizeof(e->name));
+        strncpy(e->name, old_name_buf, QFS_NAME_MAX - 1);
+    }
     irq_restore(flags);
     return r;
 }

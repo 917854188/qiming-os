@@ -537,6 +537,38 @@ static i64 sys_unlink(u64 upath)
     return vfs_unlink_from(cur, path);
 }
 
+static i64 sys_rename(u64 uoldpath, u64 unewpath)
+{
+    char oldpath[VFS_PATH_MAX];
+    char newpath[VFS_PATH_MAX];
+    int r = copy_string_from_user(oldpath, uoldpath, sizeof(oldpath));
+    if (r != 0)
+        return r;
+    r = copy_string_from_user(newpath, unewpath, sizeof(newpath));
+    if (r != 0)
+        return r;
+    struct vfs_node *cur = proc_cwd();
+    if (!cur)
+        cur = vfs_root();
+    return vfs_rename_from(cur, oldpath, newpath);
+}
+
+static i64 sys_uname(u64 ubuf)
+{
+    struct qk_utsname u;
+    memset(&u, 0, sizeof(u));
+    strcpy(u.sysname, "QimingOS");
+    strcpy(u.nodename, "qiming");
+    strcpy(u.release, "0.1.0");
+    strcpy(u.version, "M3 slice 2.3");
+    strcpy(u.machine, "x86_64");
+    if (!ubuf)
+        return -QK_EFAULT;
+    if (copy_to_user(ubuf, &u, sizeof(u)) != 0)
+        return -QK_EFAULT;
+    return 0;
+}
+
 #define DIRENT64_HDR 19 /* d_ino(8) + d_off(8) + d_reclen(2) + d_type(1) */
 
 static i64 sys_getdents64(u64 fd, u64 ubuf, u64 count)
@@ -799,6 +831,12 @@ void syscall_dispatch(trap_frame_t *tf)
         break;
     case QK_SYS_unlink:
         ret = sys_unlink(a1);
+        break;
+    case QK_SYS_rename:
+        ret = sys_rename(a1, a2);
+        break;
+    case QK_SYS_uname:
+        ret = sys_uname(a1);
         break;
     case QK_SYS_fork:
         ret = sys_fork(tf);

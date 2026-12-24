@@ -233,6 +233,34 @@ All notable user-visible changes are recorded here. The format follows
   Ctrl-C and checks that the handler ran and `read` returned `-EINTR`.
   `qiming-userland` gained `qk_sigaction`/`qk_sigreturn` wrappers and
   `qk_strerror` maps `-EINTR` to "interrupted system call".
+- `rename` and `uname` syscalls, `mv`/`uname`/`tail` utilities (M3 slice
+  2.3): new syscalls `rename` (32) and `uname` (33, `struct qk_utsname` with
+  65-byte `sysname`, `nodename`, `release`, `version` and `machine` fields;
+  the kernel reports `QimingOS`, `qiming`, `0.1.0`, `M3 slice 2.3`,
+  `x86_64`) and errno `EXDEV` (18). `vfs_rename_from()` and
+  `qfs_file_rename()` rename files on ramfs and QFS1 (same parent, an
+  existing destination file is replaced, cross-filesystem moves return
+  `-EXDEV`, directories `-EPERM`). `qiming-userland` gained `mv` (rename
+  with a copy + unlink fallback on `-EXDEV`), `uname [-asnrvm]` and
+  `tail [-n COUNT] [FILE...]` (17 programs). ATA PIO writes were hardened
+  (`ata_rw`: 400 ns delays via the alternate status port, waits for BSY to
+  clear after each sector, `FLUSH CACHE` retries and a soft-reset retry per
+  sector); `qfs.c` now rolls back the in-memory table when `table_store()`
+  fails so a failed write never leaves a phantom entry on disk.
+- `rename` and `uname` syscalls, `mv`/`uname`/`tail` utilities (M3 slice
+  2.3): new syscalls `rename` (32) and `uname` (33, `struct qk_utsname` with
+  65-byte `sysname`, `nodename`, `release`, `version` and `machine` fields;
+  the kernel reports `QimingOS`, `qiming`, `0.1.0`, `M3 slice 2.3`,
+  `x86_64`) and errno `EXDEV` (18). `vfs_rename_from()` and
+  `qfs_file_rename()` rename files on ramfs and QFS1 (same parent, an
+  existing destination file is replaced, cross-filesystem moves return
+  `-EXDEV`, directories `-EPERM`). `qiming-userland` gained `mv` (rename
+  with a copy + unlink fallback on `-EXDEV`), `uname [-asnrvm]` and
+  `tail [-n COUNT] [FILE...]` (17 programs). ATA PIO writes were hardened
+  (`ata_rw`: 400 ns delays via the alternate status port, waits for BSY to
+  clear after each sector, `FLUSH CACHE` retries and a soft-reset retry per
+  sector); `qfs.c` now rolls back the in-memory table when `table_store()`
+  fails so a failed write never leaves a phantom entry on disk.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -264,16 +292,20 @@ All notable user-visible changes are recorded here. The format follows
   /dev/zero | wc -c`, and `echo hi > /dev/null; cat /dev/null`) and the
   signal handlers (`run /bin/sighandler` reporting 4 passed checks and
   `run /bin/sighandler -c` receiving a real Ctrl-C byte on the serial
-  console); defaults to `-m 2048M` (142 checks; `QEMU_MEM=1536M` gives 141,
-  `QEMU_MEM=1024M` gives 140), and CI runs the 2048M and 1536M matrices.
+  console) and the rename/uname utilities (`run /bin/uname -a`, `mv` on
+  ramfs and on `/disk`, `mv` replacing an existing file, `tail -n 1` from
+  `sh` and on `/etc/motd`, and `/disk/kept.txt` surviving a reboot);
+  defaults to `-m 2048M` (152 checks; `QEMU_MEM=1536M` gives 151,
+  `QEMU_MEM=1024M` gives 150), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/etc/motd` plus
   `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
-  `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`, `/bin/grep`,
-  `/bin/sleep` and `/bin/qpm` when `qiming-userland` is present, plus the
-  demo repository `/repo/index.json` and
-  `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (23 files; the boot log reports
-  `ramfs mounted at / (23 files, ...)`, or 9 without the userland checkout).
+  `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`, `/bin/wc`,
+  `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv` and `/bin/uname` when
+  `qiming-userland` is present, plus the demo repository `/repo/index.json`
+  and `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (26 files; the boot log
+  reports `ramfs mounted at / (26 files, ...)`, or 9 without the userland
+  checkout).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `tools/mkfs.py` QFS1 data disk image builder,
   `tools/mkpkg.py` `.qpk`/repository builder (the `/repo` demo),
@@ -288,6 +320,11 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Fixed
 
+- ATA PIO writes could fail transiently on a busy CI host, losing the first
+  `write()` calls of an `echo` and leaving a phantom QFS table entry that
+  reappeared after a reboot; `ata_rw` now delays, waits for the drive and
+  retries with a soft reset, and `qfs.c` rolls back table entries when a
+  write fails.
 - stage1 jumped to `0xA000:0` (linear `0xA0000`, VGA memory) instead of
   `0x0A00:0` (linear `0xA000`); stage2 never executed.
 - stage2 wrote disk-address-packet fields at offsets +4/+6/+8/+12/+16 instead

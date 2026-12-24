@@ -167,12 +167,12 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(23 files" in boot or "(22 files" in boot or "(21 files" in boot or "(20 files" in boot
-                   or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot
-                   or "(8 files" in boot or "(7 files" in boot or "(5 files" in boot
+              and ("(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+                   or "(20 files" in boot or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot
+                   or "(9 files" in boot or "(8 files" in boot or "(7 files" in boot or "(5 files" in boot
                    or "(4 files" in boot), boot)
-        has_userland = ("(23 files" in boot or "(22 files" in boot or "(21 files" in boot or "(20 files" in boot
-                        or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot)
+        has_userland = ("(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+                        or "(20 files" in boot or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot)
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
               and "ata0 (" in boot, boot)
@@ -801,6 +801,66 @@ def main():
             end = s.wait_prompt(10.0)
             s.cursor = end + len(PROMPT.encode())
 
+            # rename, uname and the mv/tail/uname utilities.  The Ctrl-C
+            # child of sighandler was sigh_pid+4, so new runs start at
+            # sigh_pid+5.
+            rn_pid = sigh_pid + 5
+            out = s.command("run /bin/uname -a", timeout=15.0)
+            check("uname: /bin/uname -a reports the kernel identification",
+                  "QimingOS qiming 0.1.0 M3 slice 2.3 x86_64" in out
+                  and "run: pid %d exited with status 0" % rn_pid in out, out)
+            out = s.command(
+                'run /bin/sh -c "echo before > /oldname.txt; '
+                'mv /oldname.txt /newname.txt; cat /newname.txt"',
+                timeout=15.0)
+            check("rename: /bin/mv renames a ramfs file",
+                  "before\r\n" in out
+                  and "run: pid %d exited with status 0" % (rn_pid + 1) in out,
+                  out)
+            out = s.command("run /bin/ls /", timeout=15.0)
+            check("rename: /bin/ls shows the new name and not the old one",
+                  "newname.txt" in out and "oldname.txt" not in out
+                  and "run: pid %d exited with status 0" % (rn_pid + 5) in out,
+                  out)
+            out = s.command(
+                'run /bin/sh -c "echo first > /a.txt; echo second > /b.txt; '
+                'mv /a.txt /b.txt; cat /b.txt"',
+                timeout=15.0)
+            check("rename: /bin/mv replaces an existing destination file",
+                  "first\r\n" in out and "second\r\n" not in out
+                  and "run: pid %d exited with status 0" % (rn_pid + 6) in out,
+                  out)
+            out = s.command(
+                'run /bin/sh -c "echo moved > /disk/keep.txt; '
+                'mv /disk/keep.txt /disk/kept.txt"',
+                timeout=15.0)
+            check("rename: /bin/mv renames a persistent QFS1 file",
+                  "run: pid %d exited with status 0" % (rn_pid + 11) in out,
+                  out)
+            out = s.command("run /bin/cat /disk/kept.txt", timeout=15.0)
+            check("rename: renamed QFS1 file keeps its content",
+                  "moved\r\n" in out
+                  and "run: pid %d exited with status 0" % (rn_pid + 14) in out,
+                  out)
+            out = s.command("run /bin/ls /disk", timeout=15.0)
+            check("rename: /bin/ls shows the renamed QFS1 file only",
+                  "kept.txt" in out and "keep.txt" not in out
+                  and "run: pid %d exited with status 0" % (rn_pid + 15) in out,
+                  out)
+            out = s.command(
+                'run /bin/sh -c "echo one > /t.txt; echo two >> /t.txt; '
+                'tail -n 1 /t.txt"',
+                timeout=15.0)
+            check("tail: tail -n 1 prints the last line",
+                  "two\r\n" in out and "one\r\n" not in out
+                  and "run: pid %d exited with status 0" % (rn_pid + 16) in out,
+                  out)
+            out = s.command("run /bin/tail -n 1 /etc/motd", timeout=15.0)
+            check("tail: /bin/tail reads a file with -n COUNT",
+                  "hello from the ramfs" in out
+                  and "run: pid %d exited with status 0" % (rn_pid + 20) in out,
+                  out)
+
         # Final test: deliberate panic prints a diagnostic and halts the CPU.
         start = s.cursor
         s.send("panic")
@@ -847,6 +907,10 @@ def main():
               "rel.txt" in out and "trunc.txt" in out
               and "note.txt" not in out and "tmp.txt" not in out
               and "run: pid 7 exited with status 0" in out, out)
+        out = s2.command("run /bin/cat /disk/kept.txt", timeout=15.0)
+        check("rename: renamed QFS1 file persists across a reboot",
+              "moved" in out
+              and "run: pid 8 exited with status 0" in out, out)
         start = s2.cursor
         s2.send("fault")
         try:

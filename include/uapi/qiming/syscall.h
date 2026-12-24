@@ -43,6 +43,8 @@
 #define QK_SYS_getdents64  29
 #define QK_SYS_sigaction   30
 #define QK_SYS_sigreturn   31
+#define QK_SYS_rename      32
+#define QK_SYS_uname       33
 
 /* Error numbers.  System calls return -errno in RAX when they fail. */
 #define QK_EPERM            1
@@ -59,6 +61,7 @@
 #define QK_EFAULT          14
 #define QK_EBUSY           16
 #define QK_EEXIST          17
+#define QK_EXDEV           18
 #define QK_ENOTDIR         20
 #define QK_EISDIR          21
 #define QK_EINVAL          22
@@ -184,6 +187,16 @@ struct qk_dirent64 {
     unsigned short d_reclen;
     unsigned char d_type;
     char d_name[];
+};
+
+/* uname(33): system identification, the five classic POSIX fields as
+ * NUL-terminated strings (up to 64 characters each). */
+struct qk_utsname {
+    char sysname[65];
+    char nodename[65];
+    char release[65];
+    char version[65];
+    char machine[65];
 };
 
 /* stat()/fstat() result. */

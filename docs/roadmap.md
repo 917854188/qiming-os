@@ -114,9 +114,15 @@ interrupted context (`read` returns `-EINTR`), handler inheritance across
 reprompting, `sh` ignoring `SIGINT` and reprompting, and the embedded
 `/bin/sighandler` (4 handler checks plus a `-c` Ctrl-C mode); the initrd now
 carries 23 files with the userland and the suite passes 142/142 checks at
-2 GiB, 141/141 at 1536M and 140/140 at 1024M. Not yet: nested signals,
-`SA_RESTART`, job control, and the kernel shell being replaced by `/bin/sh`
-running as pid 1 in ring 3.
+2 GiB, 141/141 at 1536M and 140/140 at 1024M. Slice 2.3 adds the `rename`
+(32) and `uname` (33) syscalls (`vfs_rename_from`, `qfs_file_rename`,
+`struct qk_utsname`, `-EXDEV`), the `mv`, `uname` and `tail` utilities (17
+userland programs), hardened ATA PIO writes (delays, BSY waits, `FLUSH`
+retries, soft-reset retry) and QFS table rollback on write failure; the
+initrd now carries 26 files with the userland and the suite passes 152/152
+checks at 2 GiB, 151/151 at 1536M and 150/150 at 1024M. Not yet: nested
+signals, `SA_RESTART`, job control, and the kernel shell being replaced by
+`/bin/sh` running as pid 1 in ring 3.
 
 - GDT with TSS, ring 3 code/data segments, syscall/sysret (or int 0x80 first),
   per-process address space (higher-half kernel, user range split), process

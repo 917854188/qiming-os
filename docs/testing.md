@@ -106,6 +106,15 @@ restored to `SIG_DFL`) and then `run /bin/sighandler -c` waits for Ctrl-C;
 the test writes a raw `0x03` byte to the serial console, the kernel echoes
 `^C`, queues `SIGINT` on the reading process, the `SIGINT` handler runs and
 `read` returns `-EINTR`.
+The rename/uname slice is checked with `/bin/uname -a` (`QimingOS qiming
+0.1.0 M3 slice 2.3 x86_64`), `sh -c "echo before > /oldname.txt; mv
+/oldname.txt /newname.txt; cat /newname.txt"` (the renamed file still reads
+`before`, `ls /` shows `newname.txt` and not `oldname.txt`), an `mv` that
+replaces an existing file (`echo first > /a.txt; echo second > /b.txt; mv
+/a.txt /b.txt; cat /b.txt` prints `first`), `mv` of a `/disk` file with
+`cat`/`ls` confirming the rename on QFS1, `tail -n 1` from `sh` and `run
+/bin/tail -n 1 /etc/motd`, and the renamed `/disk/kept.txt` is read back
+after the reboot in the second QEMU session.
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -129,10 +138,10 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 142 checks (with userland; 86 without). Set `QEMU_MEM` to run another
+reports 152 checks (with userland; 96 without). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(141 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (140 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(151 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (150 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with
@@ -144,8 +153,9 @@ user-space programs come from a sibling checkout of
 [qiming-userland](https://github.com/917854188/qiming-userland):
 `Makefile` builds `$(USERLAND_DIR)` (default `../qiming-userland`) and packs
 `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
-`/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`, `/bin/grep`,
-`/bin/sleep` and `/bin/qpm` into the initrd (23 ramfs files including the
+`/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`, `/bin/wc`,
+`/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv` and `/bin/uname` into the
+initrd (26 ramfs files including the
 embedded `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
 `/bin/devtest`, `/bin/sighandler`, `/etc/motd` and the `/repo` demo
 repository); without that checkout it silently builds the kernel with only

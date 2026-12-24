@@ -514,6 +514,79 @@ int vfs_unlink_from(struct vfs_node *base, const char *path)
     return 0;
 }
 
+int vfs_rename_from(struct vfs_node *base, const char *oldpath,
+                    const char *newpath)
+{
+    if (!oldpath || !*oldpath || !newpath || !*newpath)
+        return -QK_EINVAL;
+    struct vfs_node *obase = (oldpath[0] == '/') ? NULL : (base ? base : &root);
+    struct vfs_node *nbase = (newpath[0] == '/') ? NULL : (base ? base : &root);
+    char olast[VFS_NAME_MAX];
+    char nlast[VFS_NAME_MAX];
+    struct vfs_node *oparent = resolve_parent_from(obase, oldpath, olast, false);
+    struct vfs_node *nparent = resolve_parent_from(nbase, newpath, nlast, false);
+    if (!oparent || !nparent)
+        return -QK_ENOENT;
+    if (!olast[0] || !nlast[0] || strcmp(olast, ".") == 0 ||
+        strcmp(olast, "..") == 0 || strcmp(nlast, ".") == 0 ||
+        strcmp(nlast, "..") == 0)
+        return -QK_EINVAL;
+
+    struct vfs_node *n = dir_find(oparent, olast);
+    if (!n)
+        return -QK_ENOENT;
+    if (n->type != VFS_TYPE_FILE)
+        return -QK_EPERM;
+    if (oparent == nparent && strcmp(olast, nlast) == 0)
+        return 0;
+    if (n->backend != nparent->backend)
+        return -QK_EXDEV;
+    if (nparent->backend != VFS_BACKEND_RAM && nparent->backend != VFS_BACKEND_QFS)
+        return -QK_EROFS;
+
+    /* POSIX rename replaces an existing regular file at the destination. */
+    struct vfs_node *t = dir_find(nparent, nlast);
+    if (t) {
+        if (t == n)
+            return 0;
+        if (t->type == VFS_TYPE_DIR)
+            return -QK_EISDIR;
+        if (t->type != VFS_TYPE_FILE)
+            return -QK_EPERM;
+        if (t->backend == VFS_BACKEND_QFS && qfs_file_remove(t->name) != 0)
+            return -QK_EIO;
+        struct vfs_node **tp = &nparent->children;
+        while (*tp && *tp != t)
+            tp = &(*tp)->next;
+        if (*tp != t)
+            return -QK_ENOENT;
+        *tp = t->next;
+        if (bytes_total >= t->size)
+            bytes_total -= t->size;
+        if (file_count > 0)
+            file_count--;
+        /* Open descriptors may still point at the replaced node. */
+        t->next = NULL;
+        t->parent = NULL;
+        t->name[0] = ' ';
+    }
+
+    if (n->backend == VFS_BACKEND_QFS && qfs_file_rename(n->name, nlast) != 0)
+        return -QK_EIO;
+
+    struct vfs_node **pp = &oparent->children;
+    while (*pp && *pp != n)
+        pp = &(*pp)->next;
+    if (*pp != n)
+        return -QK_ENOENT;
+    *pp = n->next;
+    memset(n->name, 0, sizeof(n->name));
+    strncpy(n->name, nlast, VFS_NAME_MAX - 1);
+    n->parent = nparent;
+    dir_add(nparent, n);
+    return 0;
+}
+
 static struct vfs_node *add_dev(struct vfs_node *dir, const char *name, u8 dev)
 {
     struct vfs_node *n = node_alloc(name, VFS_TYPE_DEV, dir);

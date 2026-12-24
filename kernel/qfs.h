@@ -68,5 +68,6 @@ int qfs_file_create(const char *name);
 int qfs_file_store(const char *name, const u8 *data, u64 size);
 int qfs_file_truncate(const char *name);
 int qfs_file_remove(const char *name);
+int qfs_file_rename(const char *old_name, const char *new_name);
 
 #endif /* QK_QFS_H */

@@ -11,6 +11,14 @@
  * command. ATAPI devices (CD-ROMs) are ignored. The driver is enough to read
  * and write the raw disk image attached to QEMU's default IDE controller,
  * which is what the block layer tests exercise.
+ *
+ * The PIO protocol is timing sensitive: after selecting the drive or issuing
+ * a command the controller needs roughly 400 ns (four reads of the alternate
+ * status register) before its status bits are meaningful, and a sector
+ * write is not finished until BSY drops after the data words have been
+ * transferred. Every sector transfer and the final FLUSH CACHE are retried
+ * after a software reset so a transient busy/error condition cannot corrupt a
+ * write or leave the in-memory filesystem table out of step with the disk.
  */
 
 #define ATA_REG_DATA    0
@@ -23,11 +31,18 @@
 #define ATA_REG_STATUS  7
 #define ATA_REG_CMD     7
 
+/* Alternate status / device control register: base + 0x206 on both
+ * channels (0x3F6 primary, 0x376 secondary).  Reading it does not clear
+ * the interrupt request and takes about 100 ns per access. */
+#define ATA_REG_ALT     (0x206)
+
 #define ATA_SR_BSY 0x80
 #define ATA_SR_DRDY 0x40
 #define ATA_SR_DF  0x20
 #define ATA_SR_DRQ 0x08
 #define ATA_SR_ERR 0x01
+
+#define ATA_CTRL_SRST 0x04
 
 #define ATA_CMD_READ  0x20
 #define ATA_CMD_WRITE 0x30
@@ -43,6 +58,12 @@ struct ata_info {
 
 static struct blockdev ata_devs[4];
 static struct ata_info ata_infos[4];
+
+static void ata_delay(u16 io)
+{
+    for (int i = 0; i < 4; i++)
+        (void)inb((u16)(io + ATA_REG_ALT));
+}
 
 static int ata_wait(u16 io, int want_drq)
 {
@@ -60,16 +81,33 @@ static int ata_wait(u16 io, int want_drq)
     return -1;
 }
 
+static void ata_soft_reset(u16 io, u8 slave)
+{
+    outb((u16)(io + ATA_REG_ALT), ATA_CTRL_SRST);
+    ata_delay(io);
+    ata_delay(io);
+    outb((u16)(io + ATA_REG_ALT), 0);
+    ata_delay(io);
+    ata_delay(io);
+    for (int i = 0; i < 1000000; i++) {
+        u8 st = inb((u16)(io + ATA_REG_STATUS));
+        if (!(st & ATA_SR_BSY))
+            break;
+    }
+    outb((u16)(io + ATA_REG_HDDEV), (u8)(0xA0 | (slave ? 0x10 : 0)));
+    ata_delay(io);
+}
+
 static int ata_identify(u16 io, u8 slave, u64 *sectors_out, char *model_out)
 {
     outb((u16)(io + ATA_REG_HDDEV), (u8)(0xA0 | (slave ? 0x10 : 0)));
-    for (int i = 0; i < 4; i++)
-        io_wait();
+    ata_delay(io);
     outb((u16)(io + ATA_REG_SECCNT), 0);
     outb((u16)(io + ATA_REG_LBA0), 0);
     outb((u16)(io + ATA_REG_LBA1), 0);
     outb((u16)(io + ATA_REG_LBA2), 0);
     outb((u16)(io + ATA_REG_CMD), ATA_CMD_IDENTIFY);
+    ata_delay(io);
 
     u8 st = inb((u16)(io + ATA_REG_STATUS));
     if (st == 0 || st == 0xFF)
@@ -115,35 +153,57 @@ static int ata_rw(struct blockdev *dev, u64 lba, u32 count, void *buf, int write
     u8 *p = (u8 *)buf;
     for (u32 i = 0; i < count; i++) {
         u64 cur = lba + i;
-        if (ata_wait(io, 0) != 0)
-            return -1;
-        outb((u16)(io + ATA_REG_HDDEV),
-             (u8)(0xE0 | (info->slave ? 0x10 : 0) | ((cur >> 24) & 0x0F)));
-        io_wait();
-        outb((u16)(io + ATA_REG_SECCNT), 1);
-        outb((u16)(io + ATA_REG_LBA0), (u8)cur);
-        outb((u16)(io + ATA_REG_LBA1), (u8)(cur >> 8));
-        outb((u16)(io + ATA_REG_LBA2), (u8)(cur >> 16));
-        outb((u16)(io + ATA_REG_CMD), write ? ATA_CMD_WRITE : ATA_CMD_READ);
-        if (ata_wait(io, 1) != 0)
-            return -1;
-        if (write) {
-            for (int w = 0; w < 256; w++)
-                outw(io, (u16)(p[w * 2] | ((u16)p[w * 2 + 1] << 8)));
-        } else {
-            for (int w = 0; w < 256; w++) {
-                u16 v = inw(io);
-                p[w * 2] = (u8)v;
-                p[w * 2 + 1] = (u8)(v >> 8);
+        int ok = 0;
+        for (int attempt = 0; attempt < 4 && !ok; attempt++) {
+            if (attempt)
+                ata_soft_reset(io, info->slave);
+            if (ata_wait(io, 0) != 0)
+                continue;
+            outb((u16)(io + ATA_REG_HDDEV),
+                 (u8)(0xE0 | (info->slave ? 0x10 : 0) | ((cur >> 24) & 0x0F)));
+            ata_delay(io);
+            outb((u16)(io + ATA_REG_SECCNT), 1);
+            outb((u16)(io + ATA_REG_LBA0), (u8)cur);
+            outb((u16)(io + ATA_REG_LBA1), (u8)(cur >> 8));
+            outb((u16)(io + ATA_REG_LBA2), (u8)(cur >> 16));
+            outb((u16)(io + ATA_REG_CMD), write ? ATA_CMD_WRITE : ATA_CMD_READ);
+            ata_delay(io);
+            if (ata_wait(io, 1) != 0)
+                continue;
+            if (write) {
+                for (int w = 0; w < 256; w++)
+                    outw(io, (u16)(p[w * 2] | ((u16)p[w * 2 + 1] << 8)));
+                /* Wait for the drive to finish programming the sector. */
+                ata_delay(io);
+                if (ata_wait(io, 0) != 0)
+                    continue;
+            } else {
+                for (int w = 0; w < 256; w++) {
+                    u16 v = inw(io);
+                    p[w * 2] = (u8)v;
+                    p[w * 2 + 1] = (u8)(v >> 8);
+                }
+                ata_delay(io);
             }
+            ok = 1;
         }
+        if (!ok)
+            return -1;
         p += BLK_SECTOR_SIZE;
     }
     if (write) {
-        if (ata_wait(io, 0) != 0)
-            return -1;
-        outb((u16)(io + ATA_REG_CMD), ATA_CMD_FLUSH);
-        if (ata_wait(io, 0) != 0)
+        int ok = 0;
+        for (int attempt = 0; attempt < 4 && !ok; attempt++) {
+            if (attempt)
+                ata_soft_reset(io, info->slave);
+            if (ata_wait(io, 0) != 0)
+                continue;
+            outb((u16)(io + ATA_REG_CMD), ATA_CMD_FLUSH);
+            ata_delay(io);
+            if (ata_wait(io, 0) == 0)
+                ok = 1;
+        }
+        if (!ok)
             return -1;
     }
     return 0;

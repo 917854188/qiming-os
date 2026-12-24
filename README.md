@@ -26,10 +26,13 @@ kernel and its distributions follow.
   in console reads returning `-EINTR`), a heap (`brk`) and anonymous private `mmap`/`munmap`
   mappings for user processes, `/dev` character-device nodes (`/dev/null`,
   `/dev/zero`, console aliases and `/dev/mem`) with the `ioctl` syscall
-  (`TIOCGWINSZ`), and userland programs from the separate
+  (`TIOCGWINSZ`), the `rename`/`uname` syscalls (files can be renamed on
+  ramfs and QFS1, including replacing an existing file), and userland
+  programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
-  `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `wc`, `grep`, `sleep`, `qpm` —
+  `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `tail`, `wc`, `grep`, `sleep`,
+  `qpm`, `mv`, `uname` —
   a package-manager prototype that installs/removes the demo `hello` package
   from the `/repo` repository embedded in the initrd — packed into the initrd
   as `/bin/*`) work today
@@ -98,8 +101,9 @@ library — are developed in the separate repository
 [qiming-userland](https://github.com/917854188/qiming-userland). Clone it
 next to the kernel tree (`../qiming-userland`, or point `USERLAND_DIR` at it)
 and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`,
-`/bin/mkdir`, `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`,
-`/bin/grep`, `/bin/sleep` and `/bin/qpm` into the initrd; the shell command
+`/bin/mkdir`, `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`,
+`/bin/wc`, `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv` and `/bin/uname`
+into the initrd; the shell command
 `run /bin/sh` then starts the ring-3 shell. The embedded `/bin/heaptest` (no
 userland checkout needed) exercises `brk`, `mmap` and `munmap` from ring 3:
 run `run /bin/heaptest` in the shell, `/bin/devtest` checks the `/dev`

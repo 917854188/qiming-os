@@ -107,6 +107,14 @@ int vfs_mkdir_from(struct vfs_node *base, const char *path);
  * Returns 0, -ENOENT, -EISDIR, -EPERM (device nodes) or -EIO. */
 int vfs_unlink_from(struct vfs_node *base, const char *path);
 
+/* Rename or move a regular file on the same backend (overwriting an
+ * existing regular file at the destination): ramfs nodes move between
+ * directories, QFS1 entries are renamed in the on-disk table.  Directories
+ * and device nodes are refused with -EPERM; crossing backends with -EXDEV.
+ * Returns 0 or -errno. */
+int vfs_rename_from(struct vfs_node *base, const char *oldpath,
+                    const char *newpath);
+
 /* Create /dev and its character-device nodes: null, zero, console, tty,
  * tty0, ttyS0, kbd0 (console aliases) and mem.  Device nodes are not
  * counted as ramfs files. */

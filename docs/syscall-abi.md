@@ -4,9 +4,10 @@ Status: **draft; a subset is implemented.** This file defines the contract
 that ring-3 userland and every distribution will program against. As of
 2026-12-25 the kernel implements `read`, `write`, `open`, `close`, `stat`,
 `fstat`, `lseek`, `openat`, `getcwd`, `chdir`, `getdents64`, `mkdir`,
-`unlink`, `exit`, `fork`, `execve`, `wait4`, `waitpid`, `getpid`, `kill`,
-`sigaction`, `sigreturn`, `gettimeofday`, `fchdir`, `pipe`, `dup2`, `brk`, `mmap`, `munmap`, `ioctl`,
-`nanosleep` and `sched_yield` for static ELF64
+`unlink`, `rename`, `uname`, `exit`, `fork`, `execve`, `wait4`, `waitpid`,
+`getpid`, `kill`, `sigaction`, `sigreturn`, `gettimeofday`, `fchdir`, `pipe`,
+`dup2`, `brk`, `mmap`, `munmap`, `ioctl`, `nanosleep` and `sched_yield` for
+static ELF64
 programs (see the table); every other entry returns `-ENOSYS`. Once v0.1
 ships, the user-visible rules here (register convention, numbering, error
 encoding) become stable: numbers are only ever added, never reused or changed;
@@ -42,7 +43,7 @@ number in `RAX`; the kernel reads all six argument registers (`execve` and
 Positive integers returned negated in `RAX`. v1 reserves: `EPERM=1`,
 `ENOENT=2`, `ESRCH=3`, `EINTR=4`, `EIO=5`, `E2BIG=7`, `EBADF=9`, `ECHILD=10`,
 `EAGAIN=11`, `ENOMEM=12`, `EACCES=13`, `EFAULT=14`, `EBUSY=16`, `EEXIST=17`,
-`ENOTDIR=20`, `EISDIR=21`, `EINVAL=22`, `ENFILE=23`, `EMFILE=24`, `ENOTTY=25`, `ENOSPC=28`,
+`EXDEV=18`, `ENOTDIR=20`, `EISDIR=21`, `EINVAL=22`, `ENFILE=23`, `EMFILE=24`, `ENOTTY=25`, `ENOSPC=28`,
 `ESPIPE=29`, `EROFS=30`, `EPIPE=32`, `ERANGE=34`, `ENAMETOOLONG=36`, `ENOSYS=38`,
 `ENOTEMPTY=39`.
 (Matches the common Linux numbering so ports of existing code stay simple.)
@@ -90,8 +91,10 @@ pipe descriptors) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 29 | `getdents64` | `getdents64(fd, buf, len)` | **implemented**: `fd` must be an open directory; fills `buf` with packed `struct qk_dirent64` records (`u64 d_ino`, `i64 d_off`, `u16 d_reclen`, `u8 d_type`, NUL-terminated `d_name`, header 19 bytes, `d_reclen` padded to 8-byte alignment, `d_type` is `DT_DIR=4`, `DT_REG=8` or `DT_CHR=2`, `d_ino` is an inode-like number derived from the node address); each call returns as many whole records as fit in `len` and advances the directory position, returning 0 when the directory is exhausted; returns `-EBADF` for a bad or non-directory fd, `-EINVAL` if `len` is smaller than one record, `-EFAULT` on a bad buffer |
 | 30 | `sigaction` | `sigaction(sig, act, old)` | **implemented**: `sig` is `1..31` except `SIGKILL` (`9`); `act` may be NULL to only query, `old` may be NULL; `struct qk_sigaction { u64 sa_handler; u64 sa_flags; u64 sa_restorer; }`; `sa_handler` is `QK_SIG_DFL` (`0`, default action), `QK_SIG_IGN` (`1`, ignore) or a user function address in `[0x400000, 2^47)` (`void handler(int sig)`); `sa_flags`/`sa_restorer` are accepted and read back as 0; handlers are inherited across `fork` and reset to `SIG_DFL` by `execve`; returns 0, `-EINVAL` for a bad signal or handler address, `-EFAULT` on a bad pointer |
 | 31 | `sigreturn` | `sigreturn()` | **implemented**: restores the user register context saved when a handler was entered (the kernel places a frame and a `mov $31,%rax; syscall` trampoline on the user stack; `RAX` is restored to its pre-handler value, so `sigreturn` returns that value); returns `-EINVAL` outside a handler, `-EFAULT` on an unmapped frame |
+| 32 | `rename` | `rename(oldpath, newpath)` | **implemented**: renames a file within the same directory on ramfs or QFS1 (the file keeps its contents, `QFS` writes the updated table to disk). An existing destination file is replaced (QFS removes its table entry first); renaming a directory or over a directory returns `-EPERM`/`-EISDIR`; moving across filesystems (ramfs to `/disk` or back) returns `-EXDEV`; relative paths resolve against the current directory; returns 0, `-ENOENT`, `-ENOTDIR`, `-EINVAL`, `-EROFS`, `-EIO` (QFS table write failed, rolled back), `-EFAULT`, `-ENAMETOOLONG` |
+| 33 | `uname` | `uname(buf)` | **implemented**: fills `struct qk_utsname` (five 65-byte NUL-terminated fields: `sysname`, `nodename`, `release`, `version`, `machine`) with `QimingOS`, `qiming`, `0.1.0`, `M3 slice 2.3`, `x86_64`; returns 0, `-EFAULT` on a bad or NULL `buf` |
 
-Reserved ranges: numbers `32..63` are kept free for early fixes before v0.1;
+Reserved ranges: numbers `34..63` are kept free for early fixes before v0.1;
 `256+` are for future extensions. New syscalls always take the next unused
 number and must be documented here in the same PR.
 
@@ -177,7 +180,8 @@ number and must be documented here in the same PR.
   `build/user/heaptest.elf`, `build/user/devtest.elf`,
   `build/user/sighandler.elf` and `build/user/fault.elf`.
   The full userland — `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`,
-  `touch`, `head` (`-n` lines, `-c` bytes), `wc`, `grep`, `sleep`, `qpm` and a
+  `touch`, `head` (`-n` lines, `-c` bytes), `tail` (`-n`), `wc`, `grep`,
+  `sleep`, `qpm`, `mv`, `uname` and a
   tiny freestanding C library — lives in the separate repository
   [qiming-userland](https://github.com/917854188/qiming-userland) and is
   packed into the initrd by `make USERLAND_DIR=../qiming-userland` (the
@@ -193,7 +197,8 @@ number and must be documented here in the same PR.
   `QK_MAP_PRIVATE=0x02`, `QK_MAP_FIXED=0x10`, `QK_MAP_ANONYMOUS=0x20`), the
   signal numbers (`QK_SIGHUP=1` .. `QK_SIGCHLD=17`, including `QK_SIGUSR1=10`
   and `QK_SIGUSR2=12`), `QK_SIG_DFL`/`QK_SIG_IGN`,
-  `struct qk_sigaction` and `struct qk_timeval { long tv_sec; long tv_usec; }`.
+  `struct qk_sigaction`, `struct qk_timeval { long tv_sec; long tv_usec; }`
+  and `struct qk_utsname` (five 65-byte fields).
   The full device and signal constants are defined in
   `include/uapi/qiming/syscall.h`.
 - **Signals**: `kill(pid, sig)` queues a signal on a live process. Before

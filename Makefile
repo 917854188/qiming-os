@@ -30,7 +30,7 @@ USER_LDFLAGS := -nostdlib -static -z max-page-size=0x1000 --build-id=none -T use
 # /bin/{sh,echo,cat,ls} in the initrd; without it the initrd only contains
 # the small programs built from this tree.
 USERLAND_DIR ?= ../qiming-userland
-USERLAND_PROGS := sh echo cat ls rm mkdir kill cp touch head wc grep sleep qpm
+USERLAND_PROGS := sh echo cat ls rm mkdir kill cp touch head tail wc grep sleep qpm mv uname
 ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)
 USERLAND_BINS := $(addprefix $(BUILD)/initrd/root/bin/,$(USERLAND_PROGS))
 else
