@@ -100,6 +100,18 @@ void kernel_main(boot_info_t *bi)
     sti();
     kprintf("[ ok ] scheduler: preemption enabled at %d Hz\n", HZ);
 
+    /* Start /sbin/init from the ramfs as the first user process.  Wait for
+     * it to exit before creating the shell thread so the boot log order is
+     * deterministic on every machine. */
+    int init_pid = proc_spawn_init();
+    if (init_pid < 0)
+        panic("cannot start /sbin/init");
+    kprintf("[boot] started /sbin/init as pid %d\n", init_pid);
+    int init_status = -1;
+    if (proc_wait(init_pid, &init_status) != 0)
+        panic("init wait failed");
+    kprintf("[boot] /sbin/init exited with status %d\n", init_status);
+
     int id = sched_create("shell", shell_task);
     if (id < 0)
         panic("sched_create(shell) failed");

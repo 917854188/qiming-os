@@ -172,6 +172,82 @@ int sched_create_user(const char *name, u64 entry, u64 user_rsp, u64 cr3)
     return id;
 }
 
+int sched_clone_user(const char *name, u64 cr3, const trap_frame_t *src)
+{
+    u64 flags = irq_save();
+
+    int slot = -1;
+    for (int i = 0; i < MAX_THREADS; i++) {
+        if (threads[i].state == THREAD_UNUSED || threads[i].state == THREAD_DEAD) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        irq_restore(flags);
+        return -1;
+    }
+
+    u64 pa = pmm_alloc_frames(THREAD_STACK_PAGES);
+    if (!pa) {
+        irq_restore(flags);
+        return -1;
+    }
+
+    u64 stack = (u64)phys_to_virt(pa);
+    memset((void *)stack, 0, THREAD_STACK_PAGES * PAGE_SIZE);
+    u64 top = ALIGN_DOWN(stack + THREAD_STACK_PAGES * PAGE_SIZE, 16);
+
+    /* The child resumes where the parent's syscall entry left user mode:
+     * same registers, flags and user stack pointer, except RAX = 0 so the
+     * fork() call appears to return 0 in the child. */
+    trap_frame_t *tf = (trap_frame_t *)(top - sizeof(trap_frame_t));
+    *tf = *src;
+    tf->rax = 0;
+    tf->cs = GDT_USER_CODE;
+    tf->ss = GDT_USER_DATA;
+    tf->rflags = 0x202; /* IF = 1, reserved bit 1 set */
+    tf->vector = 0;
+    tf->error = 0;
+
+    threads[slot].rsp = (u64)tf;
+    threads[slot].stack_phys = pa;
+    threads[slot].kstack_top = top;
+    threads[slot].cr3 = cr3;
+    threads[slot].ticks = 0;
+    threads[slot].wake_tick = 0;
+    threads[slot].id = next_tid++;
+    threads[slot].is_user = true;
+    threads[slot].state = THREAD_RUNNABLE;
+    strncpy(threads[slot].name, name, sizeof(threads[slot].name) - 1);
+    threads[slot].name[sizeof(threads[slot].name) - 1] = '\0';
+
+    int id = threads[slot].id;
+    irq_restore(flags);
+    return id;
+}
+
+void sched_set_user_cr3(u64 cr3)
+{
+    u64 flags = irq_save();
+    if (current >= 0) {
+        threads[current].cr3 = cr3;
+        active_cr3 = cr3;
+        write_cr3(cr3);
+    }
+    irq_restore(flags);
+}
+
+void sched_set_current_name(const char *name)
+{
+    u64 flags = irq_save();
+    if (current >= 0) {
+        strncpy(threads[current].name, name, sizeof(threads[current].name) - 1);
+        threads[current].name[sizeof(threads[current].name) - 1] = '\0';
+    }
+    irq_restore(flags);
+}
+
 void sched_yield(void)
 {
     __asm__ volatile("int %0" : : "i"(VEC_YIELD) : "memory");

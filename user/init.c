@@ -2,18 +2,16 @@
 /*
  * Minimal ring-3 init program for QimingOS.
  *
- * It is compiled as a static ELF64, embedded into the kernel image and loaded
- * by the kernel's ELF loader.  It only uses the UAPI and raw `syscall`
- * instructions (no libc), which makes it a good end-to-end test of user
- * mode: address-space switching, ring transitions and the syscall entry.
+ * It is loaded from the ramfs (/sbin/init) by the kernel at boot and only
+ * uses the UAPI and raw `syscall` instructions (no libc).  It exercises the
+ * process syscalls end to end:
+ *
+ *   fork()                          -> child exits with status 42, parent reaps it
+ *   fork() + execve("/bin/hello")   -> child replaced by another program
+ *   wait4()                         -> receives the encoded child status
+ *   getpid(), write(), nanosleep(), sched_yield(), exit()
  */
 #include <qiming/syscall.h>
-
-#define SYS_write       QK_SYS_write
-#define SYS_exit        QK_SYS_exit
-#define SYS_getpid      QK_SYS_getpid
-#define SYS_nanosleep   QK_SYS_nanosleep
-#define SYS_sched_yield QK_SYS_sched_yield
 
 static inline long syscall3(long nr, long a, long b, long c)
 {
@@ -25,12 +23,23 @@ static inline long syscall3(long nr, long a, long b, long c)
     return ret;
 }
 
+static inline long syscall4(long nr, long a, long b, long c, long d)
+{
+    long ret;
+    register long r10 __asm__("r10") = d;
+    __asm__ volatile("syscall"
+                     : "=a"(ret)
+                     : "a"(nr), "D"(a), "S"(b), "d"(c), "r"(r10)
+                     : "rcx", "r11", "memory");
+    return ret;
+}
+
 static long write_str(const char *s)
 {
     long n = 0;
     while (s[n])
         n++;
-    return syscall3(SYS_write, 1, (long)s, n);
+    return syscall3(QK_SYS_write, 1, (long)s, n);
 }
 
 static void write_u64(unsigned long v)
@@ -47,30 +56,103 @@ static void write_u64(unsigned long v)
     int j = 0;
     while (i > 0)
         out[j++] = buf[--i];
-    syscall3(SYS_write, 1, (long)out, j);
+    syscall3(QK_SYS_write, 1, (long)out, j);
 }
 
-void _start(void)
+static void write_num(long v)
 {
+    if (v < 0) {
+        write_str("-");
+        write_u64((unsigned long)(-v));
+    } else {
+        write_u64((unsigned long)v);
+    }
+}
+
+/* Entry from the kernel: RSP points at [argc][argv[0]..argv[argc-1]][NULL]. */
+void qk_start(long *sp)
+{
+    long argc = sp[0];
+    char **argv = (char **)(sp + 1);
+    (void)argc;
+    (void)argv;
+
     write_str("init: hello from ring 3\n");
 
-    long pid = syscall3(SYS_getpid, 0, 0, 0);
     write_str("init: getpid -> ");
-    write_u64((unsigned long)pid);
+    write_num(syscall3(QK_SYS_getpid, 0, 0, 0));
     write_str("\n");
+
+    /* 1. fork(): the child exits with status 42, the parent waits for it. */
+    long pid = syscall3(QK_SYS_fork, 0, 0, 0);
+    if (pid < 0) {
+        write_str("init: fork failed: ");
+        write_num(pid);
+        write_str("\n");
+    } else if (pid == 0) {
+        write_str("init: child: after fork, exiting 42\n");
+        for (;;)
+            syscall3(QK_SYS_exit, 42, 0, 0);
+    } else {
+        int status = -1;
+        write_str("init: fork -> child pid ");
+        write_num(pid);
+        write_str("\n");
+        long w = syscall4(QK_SYS_wait4, pid, (long)&status, 0, 0);
+        write_str("init: wait4 -> ");
+        write_num(w);
+        write_str(" status ");
+        write_num(status);
+        write_str("\n");
+    }
+
+    /* 2. fork() + execve(): the child replaces itself with /bin/hello. */
+    pid = syscall3(QK_SYS_fork, 0, 0, 0);
+    if (pid < 0) {
+        write_str("init: fork failed: ");
+        write_num(pid);
+        write_str("\n");
+    } else if (pid == 0) {
+        char *hargv[3];
+        hargv[0] = "hello";
+        hargv[1] = "from execve";
+        hargv[2] = 0;
+        long r = syscall3(QK_SYS_execve, (long)"/bin/hello", (long)hargv, 0);
+        write_str("init: child: execve failed: ");
+        write_num(r);
+        write_str("\n");
+        for (;;)
+            syscall3(QK_SYS_exit, 127, 0, 0);
+    } else {
+        int status = -1;
+        write_str("init: fork -> child pid ");
+        write_num(pid);
+        write_str("\n");
+        long w = syscall4(QK_SYS_wait4, pid, (long)&status, 0, 0);
+        write_str("init: wait4 -> ");
+        write_num(w);
+        write_str(" status ");
+        write_num(status);
+        write_str("\n");
+    }
 
     struct qk_timespec ts;
     ts.tv_sec = 0;
     ts.tv_nsec = 20 * 1000 * 1000; /* 20 ms */
-    long r = syscall3(SYS_nanosleep, (long)&ts, 0, 0);
+    long r = syscall3(QK_SYS_nanosleep, (long)&ts, 0, 0);
     if (r == 0)
         write_str("init: nanosleep done\n");
     else
         write_str("init: nanosleep failed\n");
 
-    syscall3(SYS_sched_yield, 0, 0, 0);
+    syscall3(QK_SYS_sched_yield, 0, 0, 0);
 
     write_str("init: exiting with status 0\n");
     for (;;)
-        syscall3(SYS_exit, 0, 0, 0);
+        syscall3(QK_SYS_exit, 0, 0, 0);
+}
+
+__attribute__((naked, noreturn)) void _start(void)
+{
+    __asm__ volatile("mov %rsp, %rdi\n\tcall qk_start");
 }

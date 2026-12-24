@@ -39,7 +39,7 @@ All notable user-visible changes are recorded here. The format follows
   and per-process kernel stack (`TSS.rsp0`); per-process page tables with
   higher-half kernel isolation and teardown; static ELF64 loader
   (`kernel/elf.c`); `SYSCALL` entry trampoline (`kernel/sysentry.asm`) with
-  `SYSCALL`/`SYSRET` MSRs; process table (`proc.c`, 8 named slots) with
+  `SYSCALL`/`SYSRET` MSRs; process table (`proc.c`, 16 named slots) with
   `proc_spawn_path`, `proc_spawn_fault`, `proc_wait` and
   `copy_from_user`/`copy_to_user`; syscalls `write`, `exit`, `getpid`,
   `nanosleep`, `sched_yield` (others return `-ENOSYS`); embedded ring-3 init
@@ -50,6 +50,19 @@ All notable user-visible changes are recorded here. The format follows
   `user_fault_signal()` in `kernel/idt.c`; the offending process is killed
   with wait status `128 + signal` and the kernel keeps running (`runfault`
   runs `user/fault.c`, exits 139 = SIGSEGV).
+- Process syscalls (M2 slice 1.2): `fork` (duplicates the user address space
+  page by page and clones the parent's trap frame with `RAX = 0` for the
+  child), `execve` (loads a static ELF64 from the ramfs, builds a fresh
+  address space with a user stack carrying `[argc][argv...][NULL][envp NULL]`
+  and 16-byte-aligned `RSP`, then switches CR3 and resets the trap frame) and
+  `wait4` (waits for a child, reaps it and returns the POSIX wait status:
+  `(code & 0xff) << 8` for normal exits, `signal` for killed children). New
+  user programs: `/sbin/init` (`user/init.c`, now started automatically by the
+  kernel as pid 1 before the shell; forks a child that exits 42, forks a child
+  that `execve`s `/bin/hello`, reaps both with `wait4` and exits 0) and
+  `/bin/hello` (`user/hello.c`, prints `argc`/`argv[1]`); `runuser` and
+  `runfault` keep working after boot init. `MAX_THREADS` = 16, `MAX_PROCS` =
+  16; `QK_E2BIG` and `QK_ECHILD` added to the UAPI.
 - Filesystem and block layer (M2 slice 1.3): `kernel/vfs.c` — VFS front-end
   with a ramfs mounted at `/` from an embedded initrd in the `QIR1` format
   (`tools/mkinitrd.py`; `/sbin/init`, `/etc/motd`), supporting lookup, create,
@@ -66,10 +79,16 @@ All notable user-visible changes are recorded here. The format follows
   flags, `struct qk_timespec`.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
-  selftest, two `runuser` round trips through ring 3, the ramfs (`ls /`,
-  `cat /etc/motd`), the block layer (`lsblk`, `blkread ata0 64 1`) and the
-  fault-isolation demo (`runfault` -> status 139, shell alive), defaults to
-  `-m 2048M` (60 checks; `QEMU_MEM=1536M` gives 58), and CI runs both sizes.
+  selftest, eight boot-time checks for `/sbin/init` (started as pid 1,
+  `fork`, `execve` of `/bin/hello`, `wait4` statuses 10752 and 0, exit 0),
+  two `runuser` round trips through ring 3 (children reaped with `wait4`),
+  the ramfs (`ls /`, `cat /etc/motd`), the block layer (`lsblk`,
+  `blkread ata0 64 1`) and the fault-isolation demo (`runfault` -> status
+  139, shell alive), defaults to `-m 2048M` (71 checks; `QEMU_MEM=1536M`
+  gives 70, `QEMU_MEM=1024M` gives 69), and CI runs the 2048M and 1536M
+  matrices.
+- Initrd contents: `/sbin/init`, `/bin/hello`, `/etc/motd` (3 files; the boot
+  log reports `ramfs mounted at / (3 files, ...)`).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `scripts/test.py` headless QEMU test suite,
   `scripts/screenshot.sh` headless VGA capture, `scripts/ppm2png.py`,

@@ -19,11 +19,16 @@ unknown command, `threads`, `demo`, `selftest`, `ls /`, `cat /etc/motd`,
 `lsblk`, `blkread ata0 64 1`, `runuser`, `runfault`, `panic`), and checks the
 boot log (including the ramfs and block-layer boot lines), the high physmap,
 the log ring buffer, the ramfs files, the block devices and the selftest
-results. `runuser` loads and runs `/sbin/init` from the ramfs as a ring-3
-process: the suite checks that it starts as pid 1, says hello from ring 3,
-reports its pid, sleeps with `nanosleep`, exits with status 0, and that the
-shell is running again afterwards. A second `runuser` checks that the process
-slot and page tables are reusable (pid 2). `runfault` runs a ring-3 program
+results. At boot the kernel starts `/sbin/init` from the ramfs as pid 1 and
+waits for it before starting the shell: the suite checks eight boot-log lines
+from it (hello from ring 3, `getpid` = 1, a forked child exiting 42, `wait4`
+status 10752, a forked child that `execve`s `/bin/hello` with an argv,
+`wait4` status 0, and `/sbin/init exited with status 0`). `runuser` loads and
+runs `/sbin/init` again from the shell: the suite checks that it starts as
+pid 4, reports its pid, forks and reaps two children (pids 5 and 6), sleeps
+with `nanosleep`, exits with status 0, and that the shell is running again
+afterwards. A second `runuser` checks that process slots and page tables are
+reusable (pid 7, children 8 and 9). `runfault` runs a ring-3 program
 that dereferences a bad pointer: it must print `user fault`, be killed with
 SIGSEGV (status 139) and leave the shell alive. The first session ends with
 the `panic` command (full register dump, CPU halted). The second session sends
@@ -32,9 +37,9 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 60 checks. Set `QEMU_MEM` to run another size, e.g. `QEMU_MEM=1536M`
-(58 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap). Guest RAM above 1 GiB is only mapped when the machine has it;
+reports 71 checks. Set `QEMU_MEM` to run another size, e.g. `QEMU_MEM=1536M`
+(70 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (69 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with

@@ -66,8 +66,12 @@ $(BUILD)/user/%.o: user/%.c include/uapi/qiming/syscall.h
 $(BUILD)/user/%.elf: $(BUILD)/user/%.o user/user.ld
 	$(LD) $(USER_LDFLAGS) -o $@ $<
 
-# Initrd contents: /sbin/init (the init ELF) and /etc/motd.
+# Initrd contents: /sbin/init (the init ELF), /bin/hello (execve demo) and /etc/motd.
 $(BUILD)/initrd/root/sbin/init: $(BUILD)/user/init.elf
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+$(BUILD)/initrd/root/bin/hello: $(BUILD)/user/hello.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
 
@@ -75,7 +79,7 @@ $(BUILD)/initrd/root/etc/motd:
 	@mkdir -p $(dir $@)
 	printf 'QimingOS 0.1.0 -- hello from the ramfs\n' > $@
 
-$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/etc/motd
+$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/etc/motd
 	$(PYTHON) tools/mkinitrd.py $@ $(BUILD)/initrd/root
 
 $(BUILD)/kernel.elf: $(KERNEL_OBJS) kernel/linker.ld

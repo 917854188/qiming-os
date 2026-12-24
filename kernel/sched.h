@@ -5,7 +5,7 @@
 #include "types.h"
 #include "idt.h"
 
-#define MAX_THREADS         8
+#define MAX_THREADS         16
 #define THREAD_STACK_PAGES  4 /* 16 KiB kernel stack per thread */
 
 typedef enum {
@@ -42,6 +42,20 @@ int sched_create(const char *name, void (*entry)(void));
  * (for interrupts and syscalls) but no kernel identity otherwise.
  * Returns the new thread id, or -1 on failure. */
 int sched_create_user(const char *name, u64 entry, u64 user_rsp, u64 cr3);
+
+/* Create a runnable ring-3 thread that continues from the trap frame `src`
+ * (as saved by a system call) in the address space `cr3`. Used by fork():
+ * the new thread gets its own kernel stack with a copy of the frame, and
+ * RAX = 0 so that the child sees a 0 return value from the fork syscall.
+ * Returns the new thread id, or -1 on failure. */
+int sched_clone_user(const char *name, u64 cr3, const trap_frame_t *src);
+
+/* Replace the CR3 (user address space) of the running thread, e.g. after
+ * execve() built a new address space. Installs the page table immediately. */
+void sched_set_user_cr3(u64 cr3);
+
+/* Rename the running thread (execve() changes the process name). */
+void sched_set_current_name(const char *name);
 
 /* Voluntary yield: reschedule immediately (int 0x30). */
 void sched_yield(void);

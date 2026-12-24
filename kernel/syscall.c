@@ -5,6 +5,7 @@
 #include "proc.h"
 #include "console.h"
 #include "sched.h"
+#include "vfs.h"
 #include "types.h"
 #include <qiming/syscall.h>
 
@@ -80,6 +81,47 @@ static i64 sys_sched_yield(void)
     return 0;
 }
 
+static i64 sys_fork(trap_frame_t *tf)
+{
+    return proc_fork(tf);
+}
+
+static i64 sys_execve(u64 upath, u64 uargv, u64 uenvp, trap_frame_t *tf)
+{
+    (void)uenvp; /* no environment yet: the new program starts with an empty envp */
+    char path[VFS_PATH_MAX];
+    int r = copy_string_from_user(path, upath, sizeof(path));
+    if (r != 0)
+        return r;
+    return proc_execve(path, uargv, tf);
+}
+
+static i64 sys_wait4(u64 upid, u64 ustatus, u64 options, u64 urusage)
+{
+    (void)urusage; /* no rusage accounting yet */
+    i64 pid = (i64)upid;
+    if (options != 0)
+        return -QK_EINVAL;
+    if (pid != -1 && pid <= 0)
+        return -QK_EINVAL;
+
+    int raw = 0;
+    int child = proc_wait4((int)pid, &raw);
+    if (child < 0)
+        return child;
+
+    if (ustatus) {
+        int ws;
+        if (raw >= 128)
+            ws = raw & 0x7f; /* killed by signal */
+        else
+            ws = (raw & 0xff) << 8; /* normal exit status in bits 8..15 */
+        if (copy_to_user(ustatus, &ws, sizeof(ws)) != 0)
+            return -QK_EFAULT;
+    }
+    return child;
+}
+
 static void sys_exit(u64 code)
 {
     proc_exit_current((int)code);
@@ -98,12 +140,21 @@ void syscall_dispatch(trap_frame_t *tf)
     }
 
     u64 nr = tf->rax;
-    u64 a1 = tf->rdi, a2 = tf->rsi, a3 = tf->rdx;
+    u64 a1 = tf->rdi, a2 = tf->rsi, a3 = tf->rdx, a4 = tf->r10;
     i64 ret;
 
     switch (nr) {
     case QK_SYS_write:
         ret = sys_write(a1, a2, a3);
+        break;
+    case QK_SYS_fork:
+        ret = sys_fork(tf);
+        break;
+    case QK_SYS_execve:
+        ret = sys_execve(a1, a2, a3, tf);
+        break;
+    case QK_SYS_wait4:
+        ret = sys_wait4(a1, a2, a3, a4);
         break;
     case QK_SYS_exit:
         sys_exit(a1);

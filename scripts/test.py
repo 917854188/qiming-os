@@ -150,13 +150,30 @@ def main():
         check("physical memory manager initialised", "[ ok ] pmm" in boot)
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
-              "[ ok ] vfs: ramfs mounted at / (2 files" in boot, boot)
+              "[ ok ] vfs: ramfs mounted at / (3 files" in boot, boot)
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
               and "ata0 (" in boot, boot)
         check("interrupts / scheduler initialised", "[ ok ] scheduler" in boot)
         check("paging: physmap extended beyond boot window",
               "physmap covers" in boot and "high at 0x" in boot, boot)
+
+        # /sbin/init is started automatically from the ramfs at boot and
+        # exercises fork(), wait4(), execve() before the shell appears.
+        check("init: /sbin/init started from the ramfs as pid 1",
+              "[boot] started /sbin/init as pid 1" in boot, boot)
+        check("init: hello from ring 3", "init: hello from ring 3" in boot, boot)
+        check("init: getpid returns 1", "init: getpid -> 1" in boot, boot)
+        check("init: fork child exits with status 42",
+              "init: child: after fork, exiting 42" in boot, boot)
+        check("init: wait4 reports raw status 10752",
+              "init: wait4 -> 2 status 10752" in boot, boot)
+        check("init: child replaced itself with /bin/hello via execve",
+              "hello: from execve, argc=2 argv[1]=from execve" in boot, boot)
+        check("init: wait4 reaps the exec'd child with status 0",
+              "init: wait4 -> 3 status 0" in boot, boot)
+        check("init: init exited with status 0",
+              "[boot] /sbin/init exited with status 0" in boot, boot)
 
         m = re.search(r"pmm: (\d+) MiB managed", boot)
         managed_mib = int(m.group(1)) if m else 0
@@ -258,31 +275,42 @@ def main():
         out = s.command("threads")
         check("selftest: shell still alive after tests", "shell" in out and "running" in out, out)
 
-        # Ring-3 user mode: load the embedded init ELF, run it through SYSCALL.
+        # Ring-3 user mode: load /sbin/init from the ramfs, run it through
+        # SYSCALL. It forks twice: once a plain child (status 42), once a
+        # child that execve()s /bin/hello.
         out = s.command("runuser", timeout=15.0)
         print("---- runuser output ----")
         print(out)
         print("------------------------")
         check("runuser: init started in ring 3",
-              "runuser: started pid 1 (ring 3)" in out, out)
+              "runuser: started pid 4 (ring 3)" in out, out)
         check("runuser: init syscall write works", "init: hello from ring 3" in out, out)
-        check("runuser: init getpid returns 1", "init: getpid -> 1" in out, out)
+        check("runuser: init getpid returns 4", "init: getpid -> 4" in out, out)
+        check("runuser: fork child gets pid 5 and exits with status 42",
+              "init: child: after fork, exiting 42" in out
+              and "init: wait4 -> 5 status 10752" in out, out)
+        check("runuser: second child execve()s /bin/hello",
+              "hello: from execve, argc=2 argv[1]=from execve" in out
+              and "init: wait4 -> 6 status 0" in out, out)
         check("runuser: init nanosleep works", "init: nanosleep done" in out, out)
         check("runuser: init exited with status 0",
-              "runuser: pid 1 exited with status 0" in out, out)
+              "runuser: pid 4 exited with status 0" in out, out)
         out = s.command("threads")
         check("runuser: shell still alive after user process",
               "shell" in out and "running" in out, out)
 
-        # Second run: process slot 0 and its page tables must be reusable.
+        # Second run: process slots and page tables must be reusable.
         out = s.command("runuser", timeout=15.0)
         print("---- runuser output (second run) ----")
         print(out)
         print("-------------------------------------")
-        check("runuser: second process gets pid 2",
-              "runuser: started pid 2 (ring 3)" in out, out)
+        check("runuser: second process gets pid 7",
+              "runuser: started pid 7 (ring 3)" in out, out)
+        check("runuser: second init forked children 8 and 9",
+              "init: wait4 -> 8 status 10752" in out
+              and "init: wait4 -> 9 status 0" in out, out)
         check("runuser: second init finished",
-              "runuser: pid 2 exited with status 0" in out, out)
+              "runuser: pid 7 exited with status 0" in out, out)
 
         # Ring-3 fault isolation: a user process that touches address 0 must
         # be killed with SIGSEGV (status 139) while the kernel and shell live on.
@@ -291,16 +319,16 @@ def main():
         print(out)
         print("------------------------")
         check("runfault: faulting program started",
-              "runfault: started pid 3 (ring 3)" in out, out)
+              "runfault: started pid 10 (ring 3)" in out, out)
         check("runfault: user program printed before faulting",
               "fault: about to write to NULL" in out, out)
         check("runfault: #PF reported for the user process",
-              "[fault] pid 3 (fault): CPU exception 14 (#PF page fault)" in out
+              "[fault] pid 10 (fault): CPU exception 14 (#PF page fault)" in out
               and "cr2=0x0000000000000000" in out, out)
         check("runfault: process killed by signal 11",
               "killed by signal 11 (status 139)" in out, out)
         check("runfault: wait reports status 139",
-              "runfault: pid 3 exited with status 139" in out, out)
+              "runfault: pid 10 exited with status 139" in out, out)
         check("runfault: kernel survived the user fault",
               "KERNEL PANIC" not in out and "The system has been halted" not in out, out)
         out = s.command("echo alive-after-fault")

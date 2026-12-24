@@ -44,11 +44,14 @@ tables, a SYSCALL entry trampoline, a static ELF64 loader, an embedded init
 program (`runuser`), and user-mode fault isolation (a ring-3 fault kills only
 that process with a POSIX signal; `runfault` exits 139 = SIGSEGV; commit
 `71df752`). Slice 1.3 adds a VFS with a ramfs mounted from an embedded initrd
-(`/sbin/init`, `/etc/motd`) and the first block layer (ramdisk `ram0`,
-primary-master ATA PIO `ata0`) with `ls`, `cat`, `lsblk` and `blkread`; the
-headless suite passes 60/60 checks at 2 GiB and 58/58 at 1536M and 1024M.
-Not yet: `fork`/`execve`/`wait4`, pipes, booting `/sbin/init` as pid 1, the
-separate `qiming-userland` repository.
+(`/sbin/init`, `/bin/hello`, `/etc/motd`) and the first block layer (ramdisk
+`ram0`, primary-master ATA PIO `ata0`) with `ls`, `cat`, `lsblk` and
+`blkread`. Slice 1.2 adds `fork`/`execve`/`wait4`: the kernel now starts
+`/sbin/init` as pid 1 and waits for it before the shell, and `init` forks a
+child that exits 42 and a child that `execve`s `/bin/hello` with an argv;
+the headless suite passes 71/71 checks at 2 GiB, 70/70 at 1536M and 69/69 at
+1024M. Not yet: pipes, file syscalls over the ramfs, the shell running in
+ring 3, the separate `qiming-userland` repository (`sh`, `echo`, `cat`, `ls`).
 
 - GDT with TSS, ring 3 code/data segments, syscall/sysret (or int 0x80 first),
   per-process address space (higher-half kernel, user range split), process

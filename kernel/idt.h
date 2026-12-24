@@ -7,6 +7,7 @@
 #define IRQ_BASE  0x20
 #define IRQ_COUNT 16
 #define VEC_YIELD 0x30
+#define VEC_SYSCALL 0x31 /* marker in syscall trap frames; no IDT gate */
 
 /* Complete register state pushed by the interrupt entry stubs. */
 typedef struct {

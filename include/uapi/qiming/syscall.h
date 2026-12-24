@@ -47,7 +47,9 @@
 #define QK_ESRCH            3
 #define QK_EINTR            4
 #define QK_EIO              5
+#define QK_E2BIG            7
 #define QK_EBADF            9
+#define QK_ECHILD          10
 #define QK_EAGAIN          11
 #define QK_ENOMEM          12
 #define QK_EACCES          13
