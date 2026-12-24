@@ -19,6 +19,12 @@
  */
 void paging_init(void);
 
+/* Map physical memory above 1 GiB (up to `phys_top`, capped at MAX_PHYS_MEM)
+ * into the high physmap window at PHYSMAP_HIGH_BASE (2 MiB pages).
+ * Must be called after pmm_init() and before any high frame is touched.
+ * Returns false if page-table pages cannot be allocated. */
+bool paging_physmap_extend(u64 phys_top);
+
 /* 4 KiB page mapping for the low 512 GiB (PML4[0]) region. Allocates
  * intermediate page tables from the PMM as needed. */
 bool paging_map(u64 *pml4, u64 va, u64 pa, u64 flags);

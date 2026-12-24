@@ -4,7 +4,7 @@ Each milestone ends with a tag or a documented demo, green tests, and updated
 docs. The order reflects dependencies: user mode needs a stable memory manager,
 a distribution needs userland and a filesystem.
 
-## M0 — Boot on the build server (current)
+## M0 — Boot on the build server (done, 2026-12-25)
 
 - Transfer repo to the Linux build server; install toolchain with
   `tools/setup-server.sh`.
@@ -15,7 +15,14 @@ a distribution needs userland and a filesystem.
 - Exit criteria: QEMU serial log shows the shell prompt, full self-test green,
   CI workflow runs on push.
 
-## M1 — Kernel completeness
+## M1 — Kernel completeness (in progress)
+
+Status (2026-12-25): log ring buffer, exception reporting with full register
+dump and double-fault stack, timer sleep/wake, spinlocks, heap hardening,
+high physmap above 1 GiB and the extended self-tests are implemented. The
+headless suite passes 37/37 checks with `-m 2048M` and 36/36 with
+`-m 1536M` on the build server. Remaining: scrollback/pager, scheduler
+priority/fairness.
 
 - Robust console (`\r\n` handling, scrollback), kernel ring buffer for logs.
 - Exception reporting with faulting RIP/CS/CR2; double-fault stack.

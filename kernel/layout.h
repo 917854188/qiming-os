@@ -7,22 +7,30 @@
  *
  *   0xFFFFFFFF80000000 - 0xFFFFFFFFBFFFFFFF   kernel window (phys 0 .. 1 GiB)
  *       kernel image linked at 0xFFFFFFFF80100000 -> physical 0x100000
- *   0xFFFFFFFFC0000000 - 0xFFFFFFFFFFFFFFFF   physmap (phys 0 .. 1 GiB)
+ *   0xFFFFFFFFC0000000 - 0xFFFFFFFFFFFFFFFF   low physmap (phys 0 .. 1 GiB)
+ *   0xFFFFFF8080000000 - 0xFFFFFF813FFFFFFF   high physmap (phys 0 .. 4 GiB),
+ *       populated by paging_physmap_extend() at boot for memory above 1 GiB
  *
  * For the kernel image: phys = vma - 0xFFFFFFFF80000000.
+ * Boot protocol v1 guarantees the first 1 GiB at PHYS_BASE; anything above
+ * 1 GiB is only reachable through PHYSMAP_HIGH_BASE after the kernel has
+ * extended the physmap (see paging.c).
  */
 #define KERNEL_WINDOW_BASE 0xFFFFFFFF80000000ULL
 #define PHYS_BASE          0xFFFFFFFFC0000000ULL
+#define PHYSMAP_SIZE       (1ULL << 30)
+#define PHYSMAP_HIGH_BASE  0xFFFFFF8080000000ULL
+#define MAX_PHYS_MEM       (4ULL << 30) /* PMM + high physmap limit */
 
 #define KERNEL_LOAD_PHYS   0x100000ULL
 #define BOOTINFO_PHYS      0x8000ULL
 #define E820_PHYS          0x8100ULL
 
-/* Size of physical memory visible through the physmap (boot stage 2 limit). */
-#define PHYSMAP_SIZE       (1ULL << 30)
-
-#define phys_to_virt(pa) ((void *)((u64)(pa) + PHYS_BASE))
-#define virt_to_phys(va) ((u64)(va) - PHYS_BASE)
+#define phys_to_virt(pa) ((void *)(((u64)(pa) < PHYSMAP_SIZE) \
+    ? (u64)(pa) + PHYS_BASE : (u64)(pa) + PHYSMAP_HIGH_BASE))
+#define virt_to_phys(va) (((u64)(va) >= PHYSMAP_HIGH_BASE && \
+    (u64)(va) < PHYSMAP_HIGH_BASE + MAX_PHYS_MEM) \
+    ? (u64)(va) - PHYSMAP_HIGH_BASE : (u64)(va) - PHYS_BASE)
 
 /* Convert a kernel-image virtual address to its physical address. */
 #define kernel_virt_to_phys(va) ((u64)(va) - KERNEL_WINDOW_BASE)

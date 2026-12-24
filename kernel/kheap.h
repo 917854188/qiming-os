@@ -14,5 +14,8 @@ void kheap_stats(u64 *allocated, u64 *free_bytes);
 /* Total heap size and how many blocks currently exist. */
 u64 kheap_size(void);
 u64 kheap_block_count(void);
+/* Walk the whole heap and check block magic, sizes and coalescing invariants.
+ * Returns true if the heap is consistent. */
+bool kheap_validate(void);
 
 #endif /* QK_KHEAP_H */

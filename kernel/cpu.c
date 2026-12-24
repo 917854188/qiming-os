@@ -1,25 +1,61 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "cpu.h"
 #include "types.h"
+#include "string.h"
 
 /*
  * The boot stage leaves us on a GDT in low memory. Once the identity map is
  * removed, a far return that reloads CS through that GDT would fault, so the
- * kernel installs its own GDT in .rodata and reloads every segment register.
+ * kernel installs its own GDT in .rodata, reloads every segment register,
+ * and loads a TSS. The TSS provides:
+ *   - rsp0: the kernel stack for ring 3 -> ring 0 transitions (M2, unused now)
+ *   - IST1: a dedicated stack for #DF, so a double fault caused by a bad
+ *           kernel stack still has a valid stack to report on.
  */
 typedef struct __attribute__((packed)) {
     u16 limit;
     u64 base;
 } gdt_desc_t;
 
-static u64 gdt64[3] = {
-    0x0000000000000000ULL, /* null */
+typedef struct __attribute__((packed)) {
+    u32 reserved0;
+    u64 rsp0, rsp1, rsp2;
+    u64 reserved1;
+    u64 ist[7];
+    u64 reserved2;
+    u16 reserved3;
+    u16 iomap_base;
+} tss_t;
+
+static u64 gdt64[5] = {
+    0x0000000000000000ULL, /* 0x00: null */
     0x00AF9A000000FFFFULL, /* 0x08: 64-bit code, ring 0 */
     0x00CF92000000FFFFULL, /* 0x10: data, ring 0 */
+    0,                     /* 0x18/0x20: TSS descriptor (filled in at init) */
+    0,
 };
+
+static tss_t tss __attribute__((aligned(16)));
+static u8 df_stack[8192] __attribute__((aligned(16)));
+static u8 rsp0_stack[8192] __attribute__((aligned(16)));
 
 void gdt_init(void)
 {
+    memset(&tss, 0, sizeof(tss));
+    tss.rsp0 = (u64)(rsp0_stack + sizeof(rsp0_stack));
+    tss.ist[0] = (u64)(df_stack + sizeof(df_stack));
+    /* No I/O permission bitmap: iomap_base beyond the limit means "deny". */
+    tss.iomap_base = (u16)sizeof(tss_t);
+
+    u64 base = (u64)(uintptr_t)&tss;
+    u64 limit = sizeof(tss_t) - 1;
+    gdt64[3] = (limit & 0xFFFFULL) |
+               ((base & 0xFFFFFFULL) << 16) |
+               (0x89ULL << 40) | /* present, DPL 0, available 64-bit TSS */
+               (((limit >> 16) & 0xFULL) << 48) |
+               (((base >> 24) & 0xFFULL) << 56);
+    gdt64[4] = base >> 32;
+
     gdt_desc_t gd = {
         (u16)(sizeof(gdt64) - 1),
         (u64)(uintptr_t)&gdt64[0],
@@ -38,6 +74,9 @@ void gdt_init(void)
         "movw %%ax, %%fs\n"
         "movw %%ax, %%gs\n"
         "movw %%ax, %%ss\n"
+        "xorl %%eax, %%eax\n"
+        "movw $0x18, %%ax\n"
+        "ltr %%ax\n"
         :
         : "m"(gd)
         : "rax", "memory");

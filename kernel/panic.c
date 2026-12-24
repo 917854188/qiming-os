@@ -15,7 +15,7 @@ void halt_forever(void)
 
 void panic(const char *fmt, ...)
 {
-    char msg[768];
+    char msg[1280];
     va_list ap;
 
     cli();

@@ -25,27 +25,33 @@ See [boot-protocol.md](boot-protocol.md) for the exact contract.
 | Range | Use |
 |---|---|
 | `0xFFFFFFFF80000000`–`0xFFFFFFFFBFFFFFFF` | kernel window, 2 MiB pages mapped to phys `0`–`1 GiB`; kernel linked at `0xFFFFFFFF80100000` (= phys `0x100000`) |
-| `0xFFFFFFFFC0000000`–`0xFFFFFFFFFFFFFFFF` | physmap, 2 MiB pages mapped to phys `0`–`1 GiB` |
+| `0xFFFFFFFFC0000000`–`0xFFFFFFFFFFFFFFFF` | low physmap, 2 MiB pages mapped to phys `0`–`1 GiB` |
+| `0xFFFFFF8080000000`–`0xFFFFFF817FFFFFFF` | high physmap (PML4[511], PDPT[2..5]), up to 4 GiB of RAM mapped in 2 MiB pages at boot for physical memory above 1 GiB |
 | low addresses `0`–`1 GiB` | identity map during boot (kernel still uses it in early init) |
 
-Derived helpers live in `kernel/layout.h`. *Planned:* user address space with
-higher-half kernel isolation, per-process page tables.
+Derived helpers live in `kernel/layout.h`: `phys_to_virt(pa)` uses the low
+physmap for `pa < 1 GiB` and `PHYSMAP_HIGH_BASE + pa` for higher frames.
+After the PMM has parsed E820, `paging_physmap_extend()` populates the high
+window for every 1 GiB chunk up to the top of usable RAM (rounded up), so the
+allocator can hand out frames above 1 GiB on machines with 2 GiB or more.
+*Planned:* user address space with higher-half kernel isolation, per-process
+page tables.
 
 ## Kernel subsystems
 
 | Subsystem | Files | Notes |
 |---|---|---|
-| Console / serial / printf | `console.c`, `serial.c`, `printf.c` | COM1 (115200 8N1) + VGA text mode output; `kprintf`/`panic` |
-| CPU / GDT | `cpu.c` | GDT + flat segments; **TSS and ring 3 are planned** |
-| Interrupts | `idt.c`, `interrupts.asm`, `pic.c` | IDT, exception handlers, IRQ dispatch, 8259 PIC remap |
+| Console / serial / printf | `console.c`, `serial.c`, `printf.c` | COM1 (115200 8N1) + VGA text mode output; 8 KiB kernel log ring buffer (`dmesg`); `kprintf`/`panic` |
+| CPU / GDT | `cpu.c` | GDT + flat segments + TSS with IST for double faults; ring 3 segments are *planned* |
+| Interrupts | `idt.c`, `interrupts.asm`, `pic.c` | IDT, exception handlers (full register/RIP/CR2 dump), IRQ dispatch, 8259 PIC remap |
 | Timer | `pit.c` | PIT at ~100 Hz, tick counter |
 | Input | `keyboard.c`, `input.c` | PS/2 keyboard scancode set 1 decoder, ring buffer, line editing |
-| Physical memory | `pmm.c` | bitmap allocator over E820 usable RAM, reserves kernel/boot regions |
-| Virtual memory | `paging.c` | walks the boot page tables; map/unmap/inspect, 2 MiB pages at first |
-| Heap | `kheap.c` | simple free-list allocator on top of PMM |
-| Scheduler | `sched.c` | kernel threads with round-robin preemption; `threads`, `demo` commands |
-| Shell / self-test | `main.c`, `selftest.c` | serial command shell; `selftest` runs in-kernel checks |
-| Panic | `panic.c` | prints message and halts |
+| Physical memory | `pmm.c` | bitmap allocator over E820 usable RAM up to 4 GiB; reserves kernel/boot regions; below-limit and above-minimum allocation helpers |
+| Virtual memory | `paging.c` | walks the boot page tables; dynamic high physmap extension; map/unmap/inspect, 4 KiB pages in the low arena |
+| Heap | `kheap.c` | free-list allocator on top of PMM, magic/range/overflow checks, `kheap_validate()` |
+| Scheduler | `sched.c` | kernel threads with round-robin preemption and timer sleep/wake (`sched_sleep_ms`); `spinlock.h` atomics; `threads`, `demo`, `sleep` commands |
+| Shell / self-test | `main.c`, `selftest.c` | serial command shell (`dmesg`, `fault`, `sleep`); `selftest` runs in-kernel checks (13 as of M1) |
+| Panic | `panic.c` | prints message (or full exception frame) and halts |
 
 ## Planned work (not in tree yet)
 

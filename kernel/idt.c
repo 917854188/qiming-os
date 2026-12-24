@@ -39,11 +39,11 @@ static const char *const exception_names[32] = {
     "reserved", "#VC VMM communication", "#SX security", "reserved",
 };
 
-static void idt_set_gate(int vector, u64 handler, u8 type_attr)
+static void idt_set_gate(int vector, u64 handler, u8 type_attr, u8 ist)
 {
     idt[vector].offset_low = (u16)(handler & 0xFFFF);
     idt[vector].selector = 0x08;
-    idt[vector].ist = 0;
+    idt[vector].ist = ist;
     idt[vector].type_attr = type_attr;
     idt[vector].offset_mid = (u16)((handler >> 16) & 0xFFFF);
     idt[vector].offset_high = (u32)((handler >> 32) & 0xFFFFFFFF);
@@ -54,8 +54,12 @@ void idt_init(void)
 {
     memset(idt, 0, sizeof(idt));
 
-    for (int i = 0; i < 49; i++)
-        idt_set_gate(i, isr_stub_table[i], 0x8E);
+    for (int i = 0; i < 49; i++) {
+        /* #DF (vector 8) runs on the TSS IST1 stack, so a double fault
+         * caused by a corrupted kernel stack can still be reported. */
+        u8 ist = (i == 8) ? 1 : 0;
+        idt_set_gate(i, isr_stub_table[i], 0x8E, ist);
+    }
 
     idt_desc_t desc = {
         (u16)(sizeof(idt) - 1),
@@ -75,13 +79,22 @@ void exception_handler(trap_frame_t *tf)
     }
 
     u64 cr2 = read_cr2();
-    panic("CPU exception %u (%s) at RIP=%p error=0x%llx CR2=%p RSP=%p\n"
-          "  rax=%p rbx=%p rcx=%p rdx=%p\n"
-          "  rsi=%p rdi=%p rbp=%p rsp=%p",
+    u64 cr3 = read_cr3();
+    panic("CPU exception %u (%s)\n"
+          "  faulting RIP=%p CS=0x%llx RFLAGS=0x%llx RSP=%p SS=0x%llx\n"
+          "  error=0x%llx CR2=%p CR3=%p\n"
+          "  RAX=%p RBX=%p RCX=%p RDX=%p\n"
+          "  RSI=%p RDI=%p RBP=%p RSP=%p\n"
+          "  R8=%p R9=%p R10=%p R11=%p\n"
+          "  R12=%p R13=%p R14=%p R15=%p%s",
           v, v < 32 ? exception_names[v] : "unknown",
-          (void *)tf->rip, tf->error, (void *)cr2, (void *)tf->rsp,
+          (void *)tf->rip, tf->cs, tf->rflags, (void *)tf->rsp, tf->ss,
+          tf->error, (void *)cr2, (void *)cr3,
           (void *)tf->rax, (void *)tf->rbx, (void *)tf->rcx, (void *)tf->rdx,
-          (void *)tf->rsi, (void *)tf->rdi, (void *)tf->rbp, (void *)tf->rsp);
+          (void *)tf->rsi, (void *)tf->rdi, (void *)tf->rbp, (void *)tf->rsp,
+          (void *)tf->r8, (void *)tf->r9, (void *)tf->r10, (void *)tf->r11,
+          (void *)tf->r12, (void *)tf->r13, (void *)tf->r14, (void *)tf->r15,
+          v == 8 ? "\n  (double fault: reported on the IST1 stack)" : "");
 }
 
 void isr_dispatch(trap_frame_t *tf)

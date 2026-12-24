@@ -20,7 +20,12 @@ jobs:
       - name: Build kernel and image
         run: make
 
-      - name: Run QEMU self-test suite
+      - name: Run QEMU self-test suite (2 GiB)
+        run: python3 scripts/test.py
+
+      - name: Run QEMU self-test suite (1.5 GiB, partial high physmap chunk)
+        env:
+          QEMU_MEM: 1536M
         run: python3 scripts/test.py
 
       - name: Upload disk image

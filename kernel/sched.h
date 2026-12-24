@@ -12,6 +12,7 @@ typedef enum {
     THREAD_UNUSED = 0,
     THREAD_RUNNABLE,
     THREAD_RUNNING,
+    THREAD_SLEEPING, /* waiting for wake_tick; woken by the timer tick */
     THREAD_DEAD,
 } thread_state_t;
 
@@ -19,6 +20,7 @@ typedef struct thread {
     u64 rsp;          /* saved kernel stack pointer (points at a trap_frame_t) */
     u64 stack_phys;   /* physical base of the thread's stack */
     u64 ticks;        /* timer ticks this thread has been running */
+    u64 wake_tick;    /* pit tick at which a sleeping thread becomes runnable */
     int id;
     thread_state_t state;
     char name[24];
@@ -33,6 +35,11 @@ int sched_create(const char *name, void (*entry)(void));
 
 /* Voluntary yield: reschedule immediately (int 0x30). */
 void sched_yield(void);
+
+/* Sleep the calling thread for at least `ticks` timer ticks (100 Hz) or
+ * `ms` milliseconds. Other threads (including idle) run in the meantime. */
+void sched_sleep_ticks(u64 ticks);
+void sched_sleep_ms(u64 ms);
 
 /* Called from the timer IRQ handler: accounts time and requests preemption. */
 void sched_tick(void);

@@ -8,6 +8,8 @@
 #include "paging.h"
 #include "pit.h"
 #include "layout.h"
+#include "sched.h"
+#include "spinlock.h"
 
 /*
  * Kernel self-tests, run from the shell with `selftest`.
@@ -79,6 +81,7 @@ static void test_pmm(void)
 static void test_kheap(void)
 {
     bool ok = true;
+    u64 base_blocks = kheap_block_count();
 
     void *p = kmalloc(100);
     void *q = kzalloc(4096);
@@ -97,7 +100,59 @@ static void test_kheap(void)
     ok = ok && r != NULL;
     kfree(r);
 
-    check(ok, "kheap alloc/free/zero", NULL);
+    ok = ok && kheap_block_count() == base_blocks && kheap_validate();
+    check(ok, "kheap alloc/free/zero/coalesce", NULL);
+
+    /* Failure paths and hardening. */
+    void *too_big = kmalloc(kheap_size() + 16);
+    void *almost = kmalloc(kheap_size() - 1024);
+    bool fok = (too_big == NULL) && (almost != NULL);
+    if (almost)
+        ((u8 *)almost)[0] = 0x5A;
+    kfree(almost);
+    fok = fok && kheap_validate() && kheap_block_count() == base_blocks;
+    check(fok, "kheap failure paths: oversized returns NULL, near-full succeeds", NULL);
+}
+
+static void test_kheap_stress(void)
+{
+    enum { N = 64 };
+    void *ptrs[N];
+    u64 base_blocks = kheap_block_count();
+    bool ok = true;
+
+    for (int i = 0; i < N; i++) {
+        size_t sz = (size_t)((i * 97) % 1024) + 8;
+        ptrs[i] = kmalloc(sz);
+        if (!ptrs[i]) {
+            ok = false;
+            break;
+        }
+        memset(ptrs[i], (u8)(i + 1), sz);
+    }
+
+    for (int i = 0; i < N; i++) {
+        if (!ptrs[i])
+            continue;
+        size_t sz = (size_t)((i * 97) % 1024) + 8;
+        u8 *bytes = (u8 *)ptrs[i];
+        for (size_t j = 0; j < sz; j++) {
+            if (bytes[j] != (u8)(i + 1)) {
+                ok = false;
+                break;
+            }
+        }
+    }
+
+    for (int i = 0; i < N; i += 2)
+        kfree(ptrs[i]);
+    ok = ok && kheap_validate();
+
+    for (int i = 1; i < N; i += 2)
+        kfree(ptrs[i]);
+    ok = ok && kheap_validate() && kheap_block_count() == base_blocks;
+
+    check(ok, "kheap stress: 64 blocks with content guards and full coalescing", NULL);
 }
 
 static void test_paging(void)
@@ -132,13 +187,97 @@ static void test_paging(void)
     *backing = 0x0F0F0F0F0F0F0F0FULL;
     ok = ok && *mapped == 0x0F0F0F0F0F0F0F0FULL;
 
+    /* Mapping over an existing page must be refused. */
+    ok = ok && !paging_map(pml4, va, pa, PTE_RW);
+
     paging_unmap(pml4, va);
     ok = ok && paging_translate(pml4, va) == 0;
+
+    /* Unmapped pages can be mapped again without leaking page tables. */
+    ok = ok && paging_map(pml4, va, pa, PTE_RW) &&
+         paging_translate(pml4, va) == pa;
+    paging_unmap(pml4, va);
+    ok = ok && paging_translate(pml4, va) == 0;
+
     pmm_free_frame(pa);
 
     u64 after = pmm_free_frames_count();
     bool leak = after != before;
-    check(ok && !leak, "paging map/translate/unmap", leak ? "page-table frames leaked" : NULL);
+    check(ok && !leak, "paging map/translate/unmap/remap", leak ? "page-table frames leaked" : NULL);
+}
+
+static void test_paging_high(void)
+{
+    if (pmm_top_phys() <= PHYSMAP_SIZE) {
+        kprintf("[SKIP] paging: high physmap above 1 GiB (no RAM above 1 GiB)\n");
+        return;
+    }
+
+    u64 h = pmm_alloc_frame_above(PHYSMAP_SIZE);
+    bool ok = h >= PHYSMAP_SIZE && h < MAX_PHYS_MEM;
+    if (ok) {
+        u8 *v = (u8 *)phys_to_virt(h);
+        for (int i = 0; i < 64; i++)
+            v[i * 64] = (u8)(0xA5 ^ i);
+        for (int i = 0; i < 64; i++)
+            ok = ok && v[i * 64] == (u8)(0xA5 ^ i);
+        u64 *pml4 = paging_kernel_pml4();
+        ok = ok && paging_translate(pml4, (u64)v) == h;
+        ok = ok && paging_translate(pml4, (u64)v + 0x12345) == h + 0x12345;
+        pmm_free_frame(h);
+    }
+
+    char detail[64];
+    ksnprintf(detail, sizeof(detail), "frame at 0x%llx", h);
+    check(ok, "paging: high physmap above 1 GiB usable", detail);
+}
+
+static volatile u64 sched_worker_done_tick;
+static volatile int sched_worker_ran;
+
+static void sched_worker(void)
+{
+    sched_worker_ran = 1;
+    sched_sleep_ms(30);
+    sched_worker_done_tick = pit_ticks();
+}
+
+static void test_sched(void)
+{
+    sched_worker_ran = 0;
+    sched_worker_done_tick = 0;
+    int id = sched_create("st_worker", sched_worker);
+    u64 t0 = pit_ticks();
+    sched_sleep_ms(80);
+    u64 elapsed = pit_ticks() - t0;
+    bool ok = id >= 0 && sched_worker_ran && sched_worker_done_tick != 0 &&
+              elapsed >= 6 && elapsed <= 40;
+
+    char detail[96];
+    ksnprintf(detail, sizeof(detail), "created=%d ran=%d elapsed=%llu ticks",
+              id, sched_worker_ran, elapsed);
+    check(ok, "scheduler: sleep/wake with timer preemption", detail);
+}
+
+static void test_spinlock(void)
+{
+    spinlock_t l = SPINLOCK_INIT;
+    bool ok = !spin_is_locked(&l);
+    ok = ok && spin_trylock(&l) && spin_is_locked(&l);
+    ok = ok && !spin_trylock(&l);
+    spin_unlock(&l);
+    ok = ok && !spin_is_locked(&l);
+    spin_lock(&l);
+    ok = ok && spin_is_locked(&l);
+    spin_unlock(&l);
+    ok = ok && !spin_is_locked(&l);
+    check(ok, "spinlock: lock/trylock/unlock", NULL);
+}
+
+static void test_breakpoint(void)
+{
+    __asm__ volatile("int3" : : : "memory");
+    check(true, "exception: breakpoint (#BP) returns to caller", NULL);
 }
 
 static void test_timer(void)
@@ -159,7 +298,12 @@ void selftest_run(void)
     test_snprintf();
     test_pmm();
     test_kheap();
+    test_kheap_stress();
     test_paging();
+    test_paging_high();
+    test_sched();
+    test_spinlock();
+    test_breakpoint();
     test_timer();
     kprintf("selftest: %d passed, %d failed\n", st_passed, st_failed);
 }

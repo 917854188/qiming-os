@@ -12,10 +12,24 @@ make run             # interactive: serial output on stdout
 ```
 
 `scripts/test.py` starts `qemu-system-x86_64` with the raw image attached as a
-drive, `-display none -serial stdio -monitor none -no-reboot`, waits for the
-`qiming> ` prompt, drives the serial shell (about command, mem, e820, uptime,
-echo, threads, demo, selftest, panic), and reports `X passed, Y failed`.
-It exits non-zero if any check fails. QEMU is killed at the end.
+drive, `-display none -serial stdio -monitor none -no-reboot`, and boots it
+twice. The first session waits for the `qiming> ` prompt, drives the serial
+shell (`about`, `dmesg`, `mem`, `e820`, `uptime`, `sleep 100`, `echo`, an
+unknown command, `threads`, `demo`, `selftest`, `panic`), and checks the boot
+log, the high physmap, the log ring buffer and the selftest results. It then
+ends with the `panic` command (full register dump, CPU halted). The second
+session sends `fault` and checks the `#PF` diagnostic (vector, faulting RIP,
+`CR2=0`) and the register dump. The suite reports `X passed, Y failed` and
+exits non-zero if any check fails. QEMU is killed at the end.
+
+By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
+reports 37 checks. Set `QEMU_MEM` to run another size, e.g. `QEMU_MEM=1536M`
+(36 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap). Guest RAM above 1 GiB is only mapped when the machine has it;
+with 512 MiB or less the high-memory selftest is reported as not applicable.
+Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
+a 2 GiB build server with swap enabled (`scripts/test.py` also works with
+`QEMU_MEM=1536M` without swap).
 
 Requirements: `qemu-system-x86_64`, Python 3.8+, `make`, `gcc`, `ld`,
 `objcopy`, `nasm`. On Debian/Ubuntu run `tools/setup-server.sh`.
@@ -29,7 +43,7 @@ QEMU has no VGA output with `-display none`, so use one of:
 scripts/screenshot.sh build/screen.png
 
 # serial log to file
-qemu-system-x86_64 -drive format=raw,file=build/qiming.img -m 256M \
+qemu-system-x86_64 -drive format=raw,file=build/qiming.img -m 2048M \
   -display none -serial file:/tmp/serial.log -monitor stdio -no-reboot
 
 # capture the VGA text screen via the monitor, then convert PPM -> PNG
@@ -56,12 +70,18 @@ at the top of `boot/stage2.asm` when debugging boot problems.
 - In-kernel checks (no userland required): add a case to `kernel/selftest.c`
   and report through the existing `selftest` command.
 - Behaviour of the serial shell or interrupt-driven features: add a check in
-  `scripts/test.py` using `wait_for()` and `command()` helpers.
+  `scripts/test.py` using `wait_for()`, `wait_prompt()` and `command()`
+  helpers. `command()` waits for the prompt to be the very last bytes on the
+  serial line, because `dmesg` prints the log ring buffer, which contains
+  earlier copies of the prompt text.
 - Keep tests deterministic (avoid wall-clock-sensitive assertions beyond
   generous timeouts).
+- The shell has a `fault` command (write to a null pointer) for exercising the
+  `#PF` panic path; `panic` triggers a requested kernel panic.
 
 ## CI
 
-`.github/workflows/ci.yml` runs `make` and `scripts/test.py` on every push to
-`main` and every pull request, and uploads the built image as an artifact.
+`.github/workflows/ci.yml` runs `make` and `scripts/test.py` (at 2 GiB and
+1.5 GiB guest RAM) on every push to `main` and every pull request, and uploads
+the built image as an artifact.
 Other hosts (Gitee, GitLab, self-hosted) can reuse the same two commands.

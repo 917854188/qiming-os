@@ -49,9 +49,12 @@ static void cmd_help(void)
     kprintf("  threads    list scheduler threads\n");
     kprintf("  demo       spawn two demo threads to show preemptive scheduling\n");
     kprintf("  uptime     timer ticks since boot\n");
+    kprintf("  sleep MS   sleep the shell thread for MS milliseconds\n");
+    kprintf("  dmesg      show the kernel console ring buffer\n");
     kprintf("  echo TEXT  print TEXT\n");
     kprintf("  clear      clear the screen\n");
     kprintf("  selftest   run kernel self-tests\n");
+    kprintf("  fault      trigger a page fault (for testing exception reports)\n");
     kprintf("  reboot     reboot the machine\n");
     kprintf("  halt       stop the CPU\n");
     kprintf("  panic      trigger a kernel panic (for testing)\n");
@@ -128,6 +131,49 @@ static void cmd_uptime(void)
     kprintf("uptime: %llu ticks, %llu ms\n", pit_ticks(), pit_uptime_ms());
 }
 
+static bool parse_u64(const char *s, u64 *out)
+{
+    if (!s || !*s)
+        return false;
+    u64 v = 0;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9')
+            return false;
+        if (v > (0xFFFFFFFFFFFFFFFFULL - 9) / 10)
+            return false;
+        v = v * 10 + (u64)(*s - '0');
+    }
+    *out = v;
+    return true;
+}
+
+static void cmd_sleep(char *arg)
+{
+    u64 ms = 0;
+    if (!parse_u64(arg, &ms) || ms > 60000) {
+        kprintf("usage: sleep MILLISECONDS (0..60000)\n");
+        return;
+    }
+    sched_sleep_ms(ms);
+    kprintf("slept %llu ms\n", ms);
+}
+
+static void cmd_dmesg(void)
+{
+    char buf[4096];
+    console_log_read(buf, sizeof(buf));
+    kprintf("%s", buf);
+    if (buf[0] && buf[strlen(buf) - 1] != '\n')
+        kprintf("\n");
+}
+
+static void cmd_fault(void)
+{
+    /* Deliberate NULL write: the #PF handler reports RIP/CS/CR2 and halts. */
+    volatile u64 *p = (volatile u64 *)0;
+    *p = 0xDEAD;
+}
+
 static void cmd_clear(void)
 {
     console_clear();
@@ -185,6 +231,12 @@ static void shell_exec(char *cmdline)
         cmd_demo();
     } else if (strcmp(cmd, "uptime") == 0) {
         cmd_uptime();
+    } else if (strcmp(cmd, "sleep") == 0) {
+        cmd_sleep(arg);
+    } else if (strcmp(cmd, "dmesg") == 0) {
+        cmd_dmesg();
+    } else if (strcmp(cmd, "fault") == 0) {
+        cmd_fault();
     } else if (strcmp(cmd, "echo") == 0) {
         kprintf("%s\n", *arg ? arg : "");
     } else if (strcmp(cmd, "clear") == 0) {

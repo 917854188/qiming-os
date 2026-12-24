@@ -12,7 +12,9 @@
 
 static inline u64 *pt_virt(u64 pa)
 {
-    return (u64 *)(pa + PHYS_BASE);
+    /* Page-table frames below 1 GiB use the boot physmap, frames above it
+     * the high physmap window set up by paging_physmap_extend(). */
+    return (u64 *)phys_to_virt(pa);
 }
 
 u64 *paging_kernel_pml4(void)
@@ -35,6 +37,42 @@ void paging_init(void)
 
     /* Flush the TLB (reloading CR3 flushes all non-global entries). */
     write_cr3(BOOT_PML4_PHYS);
+}
+
+bool paging_physmap_extend(u64 phys_top)
+{
+    u64 top = MIN(phys_top, MAX_PHYS_MEM);
+    if (top <= PHYSMAP_SIZE)
+        return true; /* no RAM above the boot physmap */
+
+    top = ALIGN_UP(top, 1ULL << 21);
+    if (top > MAX_PHYS_MEM)
+        top = MAX_PHYS_MEM;
+
+    u64 *pml4 = paging_kernel_pml4();
+    if (!(pml4[511] & PTE_PRESENT))
+        return false;
+    u64 *pdpt = pt_virt(pml4[511] & ADDR_MASK);
+
+    /* PHYSMAP_HIGH_BASE is PML4[511], PDPT[2]. Physical 0..1 GiB would be
+     * PDPT[2]; we map each GiB g >= 1 at PDPT[2 + g] so that
+     * virt = PHYSMAP_HIGH_BASE + phys holds for every mapped frame. */
+    u64 ngigs = (top + (1ULL << 30) - 1) >> 30; /* number of 1 GiB chunks */
+    for (u64 g = 1; g < ngigs; g++) {
+        if (pdpt[2 + g] & PTE_PRESENT)
+            return false; /* unexpected: window already in use */
+        u64 pd_phys = pmm_alloc_frames_below(1, PHYSMAP_SIZE);
+        if (!pd_phys)
+            return false;
+        u64 *pd = pt_virt(pd_phys);
+        u64 base_phys = g << 30;
+        for (u64 i = 0; i < 512; i++)
+            pd[i] = (base_phys + (i << 21)) | PTE_PRESENT | PTE_RW | PTE_PS;
+        pdpt[2 + g] = pd_phys | PTE_PRESENT | PTE_RW;
+    }
+
+    write_cr3(paging_kernel_pml4_phys());
+    return true;
 }
 
 bool paging_map(u64 *pml4, u64 va, u64 pa, u64 flags)

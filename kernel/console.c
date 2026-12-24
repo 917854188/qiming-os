@@ -10,8 +10,21 @@
  * Writes are serialized by disabling interrupts for the duration.
  */
 
+#define LOG_RING_SIZE 8192
+static char log_ring[LOG_RING_SIZE];
+static u32 log_head;   /* next write index */
+static u64 log_total;  /* total characters ever logged */
+
+static void log_putc(char c)
+{
+    log_ring[log_head] = c;
+    log_head = (log_head + 1) % LOG_RING_SIZE;
+    log_total++;
+}
+
 static void console_putc_unlocked(char c)
 {
+    log_putc(c);
     if (c == '\n') {
         serial_putc('\r');
         serial_putc('\n');
@@ -61,4 +74,21 @@ void console_clear(void)
     /* ANSI clear screen + home for terminals attached to the serial port. */
     serial_write("\x1b[2J\x1b[H");
     irq_restore(flags);
+}
+
+size_t console_log_read(char *buf, size_t max)
+{
+    if (!buf || max == 0)
+        return 0;
+
+    u64 flags = irq_save();
+    size_t n = (size_t)MIN(log_total, (u64)(LOG_RING_SIZE - 1));
+    if (n > max - 1)
+        n = max - 1;
+    u64 start = (log_head + LOG_RING_SIZE - n) % LOG_RING_SIZE;
+    for (size_t i = 0; i < n; i++)
+        buf[i] = log_ring[(start + i) % LOG_RING_SIZE];
+    buf[n] = '\0';
+    irq_restore(flags);
+    return n;
 }

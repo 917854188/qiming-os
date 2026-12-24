@@ -9,6 +9,7 @@ Usage: python3 scripts/test.py [--keep]
 Exit code 0 iff every check passes.
 """
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -20,14 +21,15 @@ PROMPT = "qiming> "
 BOOT_TIMEOUT = 25.0
 
 QEMU = os.environ.get("QEMU", "qemu-system-x86_64")
+QEMU_MEM = os.environ.get("QEMU_MEM", "2048M")
 
 
 class Session:
-    def __init__(self):
+    def __init__(self, mem=None):
         cmd = [
             QEMU,
             "-drive", "format=raw,file=" + IMAGE,
-            "-m", "256M",
+            "-m", mem or QEMU_MEM,
             "-display", "none",
             "-serial", "stdio",
             "-monitor", "none",
@@ -80,15 +82,35 @@ class Session:
         self.proc.stdin.write((line + "\n").encode())
         self.proc.stdin.flush()
 
-    def command(self, line, timeout=10.0, terminator=PROMPT):
+    def wait_prompt(self, timeout=10.0):
+        """Wait until the output stream ends with the shell prompt.
+
+        The `dmesg` command prints the console ring buffer, which contains
+        earlier occurrences of the prompt text; only a prompt that is the
+        very last thing on the wire marks the shell being ready again.
+        """
+        needle = PROMPT.encode()
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            data = self.snapshot()
+            if len(data) >= self.cursor + len(needle) and data.endswith(needle):
+                return len(data) - len(needle)
+            if self.proc.poll() is not None:
+                break
+            time.sleep(0.02)
+        raise TimeoutError(
+            "timed out waiting for prompt after %d bytes of output\\n--- tail ---\\n%s"
+            % (len(self.snapshot()), self.snapshot()[-1500:].decode(errors="replace"))
+        )
+
+    def command(self, line, timeout=10.0):
         """Send a shell command and return the output between now and the
         next prompt (including the echoed command line)."""
         start = self.cursor
         self.send(line)
-        end = self.wait_for(terminator, timeout, start=start)
-        # consume terminator too
+        end = self.wait_prompt(timeout)
         data = self.snapshot()
-        self.cursor = end + len(terminator.encode())
+        self.cursor = end + len(PROMPT.encode())
         return data[start:end].decode(errors="replace")
 
     def close(self):
@@ -114,7 +136,7 @@ def main():
 
     s = Session()
     try:
-        boot_end = s.wait_for(PROMPT, BOOT_TIMEOUT)
+        boot_end = s.wait_prompt(BOOT_TIMEOUT)
         boot = s.snapshot()[:boot_end].decode(errors="replace")
         s.cursor = boot_end + len(PROMPT.encode())
 
@@ -128,10 +150,24 @@ def main():
         check("physical memory manager initialised", "[ ok ] pmm" in boot)
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("interrupts / scheduler initialised", "[ ok ] scheduler" in boot)
+        check("paging: physmap extended beyond boot window",
+              "physmap covers" in boot and "high at 0x" in boot, boot)
+
+        m = re.search(r"pmm: (\d+) MiB managed", boot)
+        managed_mib = int(m.group(1)) if m else 0
+        if QEMU_MEM.replace(" ", "").upper() in ("2048M", "2G"):
+            check("pmm: manages more than 1 GiB under -m 2048M",
+                  managed_mib > 1024, "managed %d MiB" % managed_mib)
 
         out = s.command("about")
         check("about: version string", "QimingOS 0.1.0" in out, out)
         check("about: license", "GPL-2.0-only" in out, out)
+
+        out = s.command("dmesg")
+        check("dmesg: ring buffer contains the boot banner", "QimingOS 0.1.0" in out,
+              out[-400:])
+        check("dmesg: ring buffer contains boot completion", "boot complete" in out,
+              out[-400:])
 
         out = s.command("mem")
         check("mem: physical memory", "physical memory:" in out, out)
@@ -144,6 +180,9 @@ def main():
 
         out = s.command("uptime")
         check("uptime: ticks reported", "uptime:" in out, out)
+
+        out = s.command("sleep 100", timeout=10.0)
+        check("sleep: shell thread sleeps and wakes", "slept 100 ms" in out, out)
 
         out = s.command("echo hello world")
         check("echo: argument echoed", "hello world" in out, out)
@@ -185,7 +224,14 @@ def main():
         print("-------------------------")
         check("selftest: all passed", "0 failed" in out and "[FAIL]" not in out, out)
         pass_count = out.count("[PASS]")
-        check("selftest: at least 6 checks ran", pass_count >= 6, "only %d [PASS] lines" % pass_count)
+        check("selftest: at least 11 checks ran", pass_count >= 11,
+              "only %d [PASS] lines" % pass_count)
+        check("selftest: covers heap stress, paging, scheduler, spinlock, #BP",
+              all(k in out for k in ("kheap stress", "paging map/translate/unmap",
+                                     "scheduler: sleep/wake", "spinlock:", "#BP")), out)
+        if managed_mib > 1024:
+            check("selftest: high physmap above 1 GiB usable",
+                  "high physmap above 1 GiB usable" in out, out)
 
         out = s.command("threads")
         check("selftest: shell still alive after tests", "shell" in out and "running" in out, out)
@@ -206,6 +252,31 @@ def main():
     finally:
         if not keep:
             s.close()
+
+    # Second QEMU boot: a deliberate page fault must be reported precisely
+    # (vector name, faulting RIP, CR2, and the full register dump).
+    s2 = Session()
+    try:
+        s2.cursor = s2.wait_prompt(BOOT_TIMEOUT) + len(PROMPT.encode())
+        start = s2.cursor
+        s2.send("fault")
+        try:
+            s2.wait_for("KERNEL PANIC", 5.0, start=start)
+            fault_seen = True
+        except TimeoutError:
+            fault_seen = False
+        time.sleep(0.2)
+        fault_out = s2.snapshot()[start:].decode(errors="replace")
+        check("fault: #PF panic reported with RIP and CR2",
+              fault_seen and "#PF page fault" in fault_out
+              and "faulting RIP=0x" in fault_out and "CR2=" in fault_out, fault_out)
+        check("fault: CR2 is the faulting NULL address",
+              "CR2=0x0000000000000000" in fault_out, fault_out)
+        check("fault: register dump and halt line printed",
+              "RAX=" in fault_out and "R15=" in fault_out, fault_out)
+    finally:
+        if not keep:
+            s2.close()
 
     failed = [c for c in checks if not c[1]]
     print()

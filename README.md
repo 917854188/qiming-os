@@ -9,7 +9,8 @@ kernel and its distributions follow.
 
 - License: **GPL-2.0-only** (see [LICENSE](LICENSE))
 - Target: x86-64 PC, BIOS boot, QEMU `qemu-system-x86_64`
-- Status: early boot + kernel services (v0.1 not released yet)
+- Status: early boot + kernel services; M1 kernel-completeness work in progress
+  (v0.1 not released yet)
 
 ## Repository layout
 

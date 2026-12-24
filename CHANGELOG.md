@@ -16,6 +16,29 @@ All notable user-visible changes are recorded here. The format follows
   timer, PS/2 keyboard input, E820-derived physical memory allocator, paging
   helpers, kernel heap, preemptive round-robin kernel-thread scheduler, serial
   command shell, in-kernel self-tests.
+- Kernel memory (M1): the PMM now manages up to 4 GiB of physical RAM;
+  `paging_physmap_extend()` maps RAM above 1 GiB into a high physmap window
+  (`PHYSMAP_HIGH_BASE = 0xFFFFFF8080000000`) with 2 MiB pages, so `-m 2048M`
+  and larger machines are used fully. New `pmm_alloc_frames_below()` /
+  `pmm_alloc_frame_above()` / `pmm_top_phys()` helpers.
+- Kernel console/CPU/monitoring (M1): 8 KiB kernel log ring buffer and `dmesg`
+  shell command; GDT with TSS and an IST double-fault stack; exception panics
+  print the full register frame (RIP/CS/RFLAGS/RSP/SS, error code, CR2, CR3,
+  RAX..R15); `fault` command (null write) and `panic` command for exercising
+  the exception paths.
+- Scheduler/atomics (M1): timer-based `sched_sleep_ms()`/`sched_sleep_ticks()`
+  with a `sleeping` thread state and wake-up on PIT ticks; `kernel/spinlock.h`
+  atomic spinlocks; `sleep` shell command.
+- Heap hardening (M1): `kmalloc` overflow/guard-magic checks, `kfree` range
+  and double-free checks, poison fill, and `kheap_validate()`.
+- Self-tests (M1): heap failure paths, 64-block heap stress with content
+  guards and coalescing, paging map/translate/unmap/remap, high-physmap access
+  above 1 GiB, scheduler sleep/wake with timer preemption, spinlock, `#BP`
+  breakpoint return; 13 checks total.
+- Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
+  `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap and the
+  extended selftest, defaults to `-m 2048M` (37 checks; `QEMU_MEM=1536M`
+  gives 36), and CI runs both sizes.
 - Tooling: `tools/mkimage.py` disk image builder, `scripts/test.py` headless
   QEMU test suite, `scripts/screenshot.sh` headless VGA capture,
   `scripts/ppm2png.py`, `tools/setup-server.sh`, `tools/add-spdx.sh`.
@@ -41,6 +64,14 @@ All notable user-visible changes are recorded here. The format follows
   repository adopting GPL-2.0-only; both now print `GPL-2.0-only`.
 - stage2 serial boot diagnostics (`S2`, `!AH/DL`) are now behind
   `%define DEBUG_SERIAL` (off by default) so the serial console is clean.
+- `paging_physmap_extend()` only mapped whole 1 GiB chunks below the top of
+  RAM, so with 1.5 GiB of guest RAM the 1–2 GiB chunk was left unmapped and
+  the high-memory selftest page-faulted (`CR2=0xffffff80dffdf000`). It now
+  rounds the top up to a 1 GiB boundary (`ngigs = (top + 1 GiB - 1) >> 30`).
+- `scripts/test.py` matched the first `qiming> ` in the stream; after `dmesg`
+  that was a prompt echoed inside the ring-buffer dump, shifting every later
+  command's output by one. `command()` now waits for the prompt to be the last
+  bytes received (`wait_prompt()`).
 
 ### Notes
 

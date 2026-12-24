@@ -58,6 +58,13 @@ void kernel_main(boot_info_t *bi)
     kprintf("[ ok ] pmm: %llu MiB managed, %llu KiB free\n",
             pmm_total_frames() * 4 / 1024, pmm_free_frames_count() * 4);
 
+    /* 3b. Map RAM above 1 GiB into the high physmap so the PMM can hand it out. */
+    if (!paging_physmap_extend(pmm_top_phys()))
+        panic("cannot extend physmap above 1 GiB");
+    u64 mapped_mib = MIN(pmm_top_phys(), MAX_PHYS_MEM) / (1024 * 1024);
+    kprintf("[ ok ] paging: physmap covers %llu MiB (low 1 GiB at 0x%llx, high at 0x%llx)\n",
+            mapped_mib, (u64)PHYS_BASE, (u64)PHYSMAP_HIGH_BASE);
+
     /* 4. Kernel heap (2 MiB from the PMM). */
     kheap_init();
     kprintf("[ ok ] kheap: %llu KiB ready\n", kheap_size() / 1024);

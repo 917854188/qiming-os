@@ -4,6 +4,7 @@
 #include "string.h"
 #include "io.h"
 #include "pmm.h"
+#include "pit.h"
 
 /*
  * Preemptive round-robin scheduler for kernel threads.
@@ -85,6 +86,7 @@ int sched_create(const char *name, void (*entry)(void))
     threads[slot].rsp = (u64)tf;
     threads[slot].stack_phys = pa;
     threads[slot].ticks = 0;
+    threads[slot].wake_tick = 0;
     threads[slot].id = next_tid++;
     threads[slot].state = THREAD_RUNNABLE;
     strncpy(threads[slot].name, name, sizeof(threads[slot].name) - 1);
@@ -105,8 +107,48 @@ void sched_tick(void)
     if (current < 0)
         return;
     threads[current].ticks++;
+
+    /* Wake sleepers whose deadline has passed. sched_tick() runs after the
+     * PIT has incremented its tick counter, so pit_ticks() is "now". */
+    u64 now = pit_ticks();
+    for (int i = 0; i < MAX_THREADS; i++) {
+        if (threads[i].state == THREAD_SLEEPING && threads[i].wake_tick <= now) {
+            threads[i].state = THREAD_RUNNABLE;
+            threads[i].wake_tick = 0;
+        }
+    }
+
     if (live_count() > 1)
         need_resched = 1;
+}
+
+void sched_sleep_ticks(u64 ticks)
+{
+    if (ticks == 0) {
+        sched_yield();
+        return;
+    }
+
+    u64 flags = irq_save();
+    if (current < 0 || threads[current].state != THREAD_RUNNING) {
+        irq_restore(flags);
+        return;
+    }
+    threads[current].wake_tick = pit_ticks() + ticks;
+    threads[current].state = THREAD_SLEEPING;
+    /* Enter the scheduler through the software yield vector. Interrupts
+     * stay disabled until this thread is scheduled again and iretq brings
+     * back the saved RFLAGS; irq_restore() re-enables them on return. */
+    __asm__ volatile("int %0" : : "i"(VEC_YIELD) : "memory");
+    irq_restore(flags);
+}
+
+void sched_sleep_ms(u64 ms)
+{
+    u64 ticks = (ms * HZ + 999) / 1000;
+    if (ticks == 0)
+        ticks = 1;
+    sched_sleep_ticks(ticks);
 }
 
 u64 sched_on_irq_exit(u64 rsp)
@@ -182,6 +224,7 @@ u64 sched_exit_current(void)
         threads[me].rsp = 0;
         threads[me].stack_phys = 0;
         threads[me].ticks = 0;
+        threads[me].wake_tick = 0;
         threads[me].name[0] = '\0';
         pending_free_phys = stack;
         if (old_pending && old_pending != pending_free_phys)
@@ -232,6 +275,7 @@ const char *sched_state_name(thread_state_t s)
     switch (s) {
     case THREAD_RUNNABLE: return "runnable";
     case THREAD_RUNNING:  return "running";
+    case THREAD_SLEEPING: return "sleeping";
     case THREAD_DEAD:     return "dead";
     case THREAD_UNUSED:
     default:              return "unused";

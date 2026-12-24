@@ -75,12 +75,18 @@ void *kmalloc(size_t size)
     if (size == 0)
         size = 1;
     size = ALIGN_UP(size, 16);
-    if (size > KHEAP_SIZE)
+    if (size > KHEAP_SIZE - sizeof(kblock_t))
         return NULL;
 
     u64 flags = irq_save();
 
-    for (kblock_t *b = heap_head; b; b = b->next) {
+    kblock_t *b = heap_head;
+    for (u32 guard = 0; b && guard < 262144; guard++, b = b->next) {
+        if (b->magic != KHEAP_MAGIC) {
+            kprintf("[kheap] corruption: bad magic at %p\n", (void *)b);
+            irq_restore(flags);
+            return NULL;
+        }
         if (b->free && b->size >= size) {
             b = split_block(b, size);
             b->free = 0;
@@ -109,26 +115,40 @@ void kfree(void *ptr)
     if (!ptr)
         return;
 
+    /* Reject pointers outside the heap before walking the block list. */
+    if ((u8 *)ptr < heap_base + sizeof(kblock_t) ||
+        (u8 *)ptr >= heap_base + KHEAP_SIZE) {
+        kprintf("[kheap] warning: kfree(%p) outside heap\n", ptr);
+        return;
+    }
+
     u64 flags = irq_save();
 
     kblock_t *b = heap_head;
     kblock_t *found = NULL;
-    while (b) {
+    for (u32 guard = 0; b && guard < 262144; guard++, b = b->next) {
+        if (b->magic != KHEAP_MAGIC) {
+            irq_restore(flags);
+            kprintf("[kheap] warning: corrupt heap at %p during kfree\n", (void *)b);
+            return;
+        }
         if ((u8 *)b + sizeof(kblock_t) == (u8 *)ptr) {
             found = b;
             break;
         }
-        b = b->next;
     }
 
-    if (!found || found->magic != KHEAP_MAGIC || found->free) {
+    if (!found || found->free) {
         irq_restore(flags);
-        kprintf("[kheap] warning: invalid kfree(%p)\n", ptr);
+        kprintf("[kheap] warning: invalid kfree(%p)%s\n", ptr,
+                found ? " (double free)" : "");
         return;
     }
 
     found->free = 1;
     heap_bytes_allocated -= found->size;
+    /* Poison the payload so stale pointers become visible in tests. */
+    memset((u8 *)found + sizeof(kblock_t), 0xDD, found->size);
 
     /* Forward coalesce. */
     if (found->next && found->next->free) {
@@ -169,4 +189,44 @@ u64 kheap_size(void)
 u64 kheap_block_count(void)
 {
     return block_count;
+}
+
+bool kheap_validate(void)
+{
+    u64 flags = irq_save();
+    u64 used = 0;
+    u64 counted = 0;
+    u64 bytes = 0;
+    bool prev_free = false;
+    bool ok = true;
+
+    for (kblock_t *b = heap_head; b; b = b->next) {
+        if (b->magic != KHEAP_MAGIC) {
+            ok = false;
+            break;
+        }
+        counted++;
+        if (counted > 262144) { /* cycle guard */
+            ok = false;
+            break;
+        }
+        u64 total = sizeof(kblock_t) + b->size;
+        if (total > KHEAP_SIZE || bytes + total > KHEAP_SIZE) {
+            ok = false;
+            break;
+        }
+        bytes += total;
+        if (b->free) {
+            if (prev_free)
+                ok = false; /* adjacent free blocks must have been coalesced */
+        } else {
+            used += b->size;
+        }
+        prev_free = b->free;
+    }
+
+    ok = ok && bytes == KHEAP_SIZE && counted == block_count &&
+         used == heap_bytes_allocated;
+    irq_restore(flags);
+    return ok;
 }
