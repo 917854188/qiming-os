@@ -10,7 +10,8 @@ PYTHON  := python3
 BUILD   := build
 
 CFLAGS  := -std=gnu11 -ffreestanding -fno-pie -fno-pic -mcmodel=kernel \
-           -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mno-80387 \
+           -march=x86-64 -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mno-80387 \
+           -mno-avx -mno-avx2 \
            -fno-stack-protector -fno-asynchronous-unwind-tables \
            -Wall -Wextra -Wno-unused-parameter -O2 -Ikernel
 LDFLAGS := -nostdlib -z max-page-size=0x1000 -T kernel/linker.ld
