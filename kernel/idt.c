@@ -8,6 +8,7 @@
 #include "keyboard.h"
 #include "sched.h"
 #include "proc.h"
+#include "serial.h"
 #include "string.h"
 
 typedef struct __attribute__((packed)) {
@@ -161,6 +162,8 @@ void isr_dispatch(trap_frame_t *tf)
                 proc_check_signals();
         } else if (irq == 1) {
             keyboard_irq();
+        } else if (irq == 4) {
+            serial_irq_handler();
         }
         pic_eoi(irq);
         return;

@@ -101,6 +101,7 @@ void kernel_main(boot_info_t *bi)
     shell_init(bi);
 
     pic_unmask(2); /* cascade line for the slave PIC (kept enabled for completeness) */
+    pic_unmask(4); /* COM1 receive interrupt keeps input bursts from overrunning the FIFO */
     sti();
     kprintf("[ ok ] scheduler: preemption enabled at %d Hz\n", HZ);
 
@@ -116,11 +117,16 @@ void kernel_main(boot_info_t *bi)
         panic("init wait failed");
     kprintf("[boot] /sbin/init exited with status %d\n", init_status);
 
+    /* Keep preemption off until the banner is out: the new shell thread
+     * must not print its first prompt before "boot complete". */
+    u64 flags = irq_save();
     int id = sched_create("shell", shell_task);
-    if (id < 0)
+    if (id < 0) {
+        irq_restore(flags);
         panic("sched_create(shell) failed");
-
+    }
     kprintf("[boot] boot complete. Entering idle loop.\n");
+    irq_restore(flags);
 
     for (;;)
         hlt();

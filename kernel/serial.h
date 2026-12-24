@@ -11,5 +11,7 @@ void serial_putc(char c);
 void serial_write(const char *s);
 /* Returns the next byte (0..255) or -1 if the UART receive FIFO is empty. */
 int serial_try_getc(void);
+/* IRQ4 handler: drains the receive FIFO into the kernel input ring. */
+void serial_irq_handler(void);
 
 #endif /* QK_SERIAL_H */
