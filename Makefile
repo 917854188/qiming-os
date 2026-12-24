@@ -56,14 +56,14 @@ $(BUILD)/obj/%.o: kernel/%.asm
 	@mkdir -p $(dir $@)
 	$(NASM) $(ASMFLAGS) $< -o $@
 
-# kernel/userprog.asm incbin's the linked init program.
-$(BUILD)/obj/userprog.o: $(BUILD)/user/init.elf
+# kernel/userprog.asm incbin's the linked user programs.
+$(BUILD)/obj/userprog.o: $(BUILD)/user/init.elf $(BUILD)/user/fault.elf
 
-$(BUILD)/user/init.o: user/init.c include/uapi/qiming/syscall.h
+$(BUILD)/user/%.o: user/%.c include/uapi/qiming/syscall.h
 	@mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -c $< -o $@
 
-$(BUILD)/user/init.elf: $(BUILD)/user/init.o user/user.ld
+$(BUILD)/user/%.elf: $(BUILD)/user/%.o user/user.ld
 	$(LD) $(USER_LDFLAGS) -o $@ $<
 
 $(BUILD)/kernel.elf: $(KERNEL_OBJS) kernel/linker.ld

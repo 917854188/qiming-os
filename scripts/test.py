@@ -262,6 +262,30 @@ def main():
         check("runuser: second init finished",
               "runuser: pid 2 exited with status 0" in out, out)
 
+        # Ring-3 fault isolation: a user process that touches address 0 must
+        # be killed with SIGSEGV (status 139) while the kernel and shell live on.
+        out = s.command("runfault", timeout=15.0)
+        print("---- runfault output ----")
+        print(out)
+        print("------------------------")
+        check("runfault: faulting program started",
+              "runfault: started pid 3 (ring 3)" in out, out)
+        check("runfault: user program printed before faulting",
+              "fault: about to write to NULL" in out, out)
+        check("runfault: #PF reported for the user process",
+              "[fault] pid 3 (fault): CPU exception 14 (#PF page fault)" in out
+              and "cr2=0x0000000000000000" in out, out)
+        check("runfault: process killed by signal 11",
+              "killed by signal 11 (status 139)" in out, out)
+        check("runfault: wait reports status 139",
+              "runfault: pid 3 exited with status 139" in out, out)
+        check("runfault: kernel survived the user fault",
+              "KERNEL PANIC" not in out and "The system has been halted" not in out, out)
+        out = s.command("echo alive-after-fault")
+        check("runfault: shell still usable afterwards", "alive-after-fault" in out, out)
+        out = s.command("threads")
+        check("runfault: faulting thread reaped", "fault" not in out, out)
+
         # Final test: deliberate panic prints a diagnostic and halts the CPU.
         start = s.cursor
         s.send("panic")

@@ -18,6 +18,9 @@ int proc_spawn_image(const u8 *image, u64 size);
 /* Spawn the init program embedded in the kernel image. */
 int proc_spawn_init(void);
 
+/* Spawn the embedded user-mode fault demo (deliberately writes to NULL). */
+int proc_spawn_fault(void);
+
 /* Wait for process `pid` to exit, destroy its address space and store its
  * exit status in *status (if non-NULL). Returns 0 on success, -1 on error. */
 int proc_wait(int pid, int *status);
@@ -25,6 +28,9 @@ int proc_wait(int pid, int *status);
 /* PID of the calling thread's process, or -1 if the caller is a kernel
  * thread / not inside a process. */
 int proc_current_pid(void);
+
+/* Short name of the calling thread's process (never NULL). */
+const char *proc_current_name(void);
 
 /* Terminate the current process with `status`. Never returns. */
 void proc_exit_current(int status) __attribute__((noreturn));

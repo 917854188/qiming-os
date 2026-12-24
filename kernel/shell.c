@@ -54,7 +54,7 @@ static void cmd_help(void)
     kprintf("  dmesg      show the kernel console ring buffer\n");
     kprintf("  echo TEXT  print TEXT\n");
     kprintf("  clear      clear the screen\n");
-    kprintf("  runuser    load and run the embedded ring-3 init program\n  selftest   run kernel self-tests\n");
+    kprintf("  runuser    load and run the embedded ring-3 init program\n  runfault   run a ring-3 program that faults; only that process dies\n  selftest   run kernel self-tests\n");
     kprintf("  fault      trigger a page fault (for testing exception reports)\n");
     kprintf("  reboot     reboot the machine\n");
     kprintf("  halt       stop the CPU\n");
@@ -196,6 +196,22 @@ static void cmd_runuser(void)
     kprintf("runuser: pid %d exited with status %d\n", pid, status);
 }
 
+static void cmd_runfault(void)
+{
+    int status = -1;
+    int pid = proc_spawn_fault();
+    if (pid < 0) {
+        kprintf("runfault: failed to load the fault demo\n");
+        return;
+    }
+    kprintf("runfault: started pid %d (ring 3)\n", pid);
+    if (proc_wait(pid, &status) != 0) {
+        kprintf("runfault: wait failed\n");
+        return;
+    }
+    kprintf("runfault: pid %d exited with status %d\n", pid, status);
+}
+
 static void cmd_reboot(void)
 {
     kprintf("rebooting...\n");
@@ -260,6 +276,8 @@ static void shell_exec(char *cmdline)
         cmd_clear();
     } else if (strcmp(cmd, "runuser") == 0) {
         cmd_runuser();
+    } else if (strcmp(cmd, "runfault") == 0) {
+        cmd_runfault();
     } else if (strcmp(cmd, "selftest") == 0) {
         selftest_run();
     } else if (strcmp(cmd, "reboot") == 0) {

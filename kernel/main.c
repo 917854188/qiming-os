@@ -84,7 +84,7 @@ void kernel_main(boot_info_t *bi)
     sched_init();
     proc_init();
     syscall_init();
-    kprintf("[ ok ] syscall: user mode ready (ring 3 selectors 0x23/0x1B, SYSCALL/SYSRET)\\n");
+    kprintf("[ ok ] syscall: user mode ready (ring 3 selectors 0x23/0x1B, SYSCALL/SYSRET)\n");
     shell_init(bi);
 
     pic_unmask(2); /* cascade line for the slave PIC (kept enabled for completeness) */

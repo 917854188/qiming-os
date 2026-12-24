@@ -9,11 +9,13 @@
 #include "string.h"
 #include <qiming/syscall.h>
 
-#define MAX_PROCS 4
+#define MAX_PROCS 8
 #define USER_STACK_TOP_ADDR USER_STACK_TOP
 
 extern const u8 user_init_start[];
 extern const u8 user_init_end[];
+extern const u8 user_fault_start[];
+extern const u8 user_fault_end[];
 extern void syscall_do_exit(void) __attribute__((noreturn));
 
 struct proc {
@@ -57,7 +59,7 @@ static int alloc_proc_slot(void)
     return -1;
 }
 
-int proc_spawn_image(const u8 *image, u64 size)
+static int spawn_image(const u8 *image, u64 size, const char *name)
 {
     u64 flags = irq_save();
 
@@ -102,7 +104,7 @@ int proc_spawn_image(const u8 *image, u64 size)
     int pid = next_pid++;
     /* Initial user RSP is 8 mod 16, exactly as if a return address had been
      * pushed by a `call`, which is what the SysV ABI expects at _start. */
-    int tid = sched_create_user("init", entry, USER_STACK_TOP_ADDR - 8, pml4_phys);
+    int tid = sched_create_user(name, entry, USER_STACK_TOP_ADDR - 8, pml4_phys);
     if (tid < 0) {
         paging_destroy_user_space(pml4_phys);
         irq_restore(flags);
@@ -117,15 +119,25 @@ int proc_spawn_image(const u8 *image, u64 size)
     procs[idx].pml4 = pml4;
     procs[idx].exited = 0;
     procs[idx].exit_code = 0;
-    procs[idx].name = "init";
+    procs[idx].name = name;
 
     irq_restore(flags);
     return pid;
 }
 
+int proc_spawn_image(const u8 *image, u64 size)
+{
+    return spawn_image(image, size, "init");
+}
+
 int proc_spawn_init(void)
 {
-    return proc_spawn_image(user_init_start, (u64)(user_init_end - user_init_start));
+    return spawn_image(user_init_start, (u64)(user_init_end - user_init_start), "init");
+}
+
+int proc_spawn_fault(void)
+{
+    return spawn_image(user_fault_start, (u64)(user_fault_end - user_fault_start), "fault");
 }
 
 static struct proc *proc_current(void)
@@ -145,6 +157,12 @@ int proc_current_pid(void)
 {
     struct proc *p = proc_current();
     return p ? p->pid : -1;
+}
+
+const char *proc_current_name(void)
+{
+    struct proc *p = proc_current();
+    return (p && p->name) ? p->name : "kernel";
 }
 
 void proc_exit_current(int status)

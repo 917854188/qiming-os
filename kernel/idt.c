@@ -7,6 +7,7 @@
 #include "pit.h"
 #include "keyboard.h"
 #include "sched.h"
+#include "proc.h"
 #include "string.h"
 
 typedef struct __attribute__((packed)) {
@@ -38,6 +39,37 @@ static const char *const exception_names[32] = {
     "reserved", "reserved", "reserved", "reserved", "reserved", "reserved",
     "reserved", "#VC VMM communication", "#SX security", "reserved",
 };
+
+/* Map a CPU exception raised in ring 3 to a POSIX-style signal number. The
+ * process is terminated with exit status 128 + signal, and the kernel keeps
+ * running: a buggy user program must never take the machine down. */
+static int user_fault_signal(u32 v)
+{
+    switch (v) {
+    case 0:  /* #DE divide error */
+        return 8;  /* SIGFPE */
+    case 1:  /* #DB debug */
+    case 3:  /* #BP breakpoint */
+        return 5;  /* SIGTRAP */
+    case 6:  /* #UD invalid opcode */
+        return 4;  /* SIGILL */
+    case 7:  /* #NM device not available */
+        return 4;  /* SIGILL */
+    case 8:  /* #DF (should never come from ring 3) */
+    case 9:
+    case 10: /* #TS */
+    case 11: /* #NP */
+    case 12: /* #SS */
+    case 13: /* #GP */
+    case 14: /* #PF */
+        return 11; /* SIGSEGV */
+    case 17: /* #AC alignment check */
+    case 19: /* #XM SIMD FP */
+        return 7;  /* SIGBUS */
+    default:
+        return 11; /* SIGSEGV */
+    }
+}
 
 static void idt_set_gate(int vector, u64 handler, u8 type_attr, u8 ist)
 {
@@ -71,14 +103,27 @@ void idt_init(void)
 void exception_handler(trap_frame_t *tf)
 {
     u32 v = (u32)tf->vector;
+    u64 cr2 = read_cr2();
 
-    /* int3 is recoverable: log it and continue after the instruction. */
+    /* A fault raised while executing in ring 3 only kills that process. */
+    if ((tf->cs & 3) == 3) {
+        int sig = user_fault_signal(v);
+        int pid = proc_current_pid();
+        const char *name = proc_current_name();
+        kprintf("[fault] pid %d (%s): CPU exception %u (%s) at rip=%p error=0x%llx cr2=%p\n"
+                "[fault] pid %d (%s): killed by signal %d (status %d)\n",
+                pid, name, v, v < 32 ? exception_names[v] : "unknown",
+                (void *)tf->rip, tf->error, (void *)cr2,
+                pid, name, sig, 128 + sig);
+        proc_exit_current(128 + sig);
+    }
+
+    /* int3 is recoverable in kernel mode: log it and continue. */
     if (v == 3) {
         kprintf("[exception] #BP breakpoint at rip=%p\n", (void *)tf->rip);
         return;
     }
 
-    u64 cr2 = read_cr2();
     u64 cr3 = read_cr3();
     panic("CPU exception %u (%s)\n"
           "  faulting RIP=%p CS=0x%llx RFLAGS=0x%llx RSP=%p SS=0x%llx\n"
