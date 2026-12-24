@@ -22,7 +22,8 @@ kernel and its distributions follow.
   (`build/data.img`, mounted at `/disk` — files survive a reboot) with the
   `mkdir`/`unlink` syscalls, signal delivery (`kill` with the default
   terminate action, `SIGCHLD` on child exit; `gettimeofday`, `fchdir`,
-  `waitpid`), and userland programs from the separate
+  `waitpid`), a heap (`brk`) and anonymous private `mmap`/`munmap`
+  mappings for user processes, and userland programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
   `rm`, `mkdir`, `kill`, packed into the initrd as `/bin/*`) work today
@@ -38,8 +39,8 @@ kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             SYSCALL entry, self-tests
 user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
             hello.c (/bin/hello, loaded by execve), sigtest.c (/bin/sigtest,
-            signal/small-syscall checks), fault.c (crash demo) with their
-            linker script
+            signal/small-syscall checks), heaptest.c (/bin/heaptest, brk/mmap
+            checks), fault.c (crash demo) with their linker script
 include/uapi/qiming/  public user/kernel ABI headers
 tools/      mkimage.py (disk image builder), mkinitrd.py (ramfs builder),
             mkfs.py (QFS1 data disk image), setup-server.sh (dev box setup)
@@ -87,7 +88,9 @@ library — are developed in the separate repository
 next to the kernel tree (`../qiming-userland`, or point `USERLAND_DIR` at it)
 and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`,
 `/bin/mkdir` and `/bin/kill` into the initrd; the shell command `run /bin/sh`
-then starts the ring-3 shell. The
+then starts the ring-3 shell. The embedded `/bin/heaptest` (no userland
+checkout needed) exercises `brk`, `mmap` and `munmap` from ring 3: run
+`run /bin/heaptest` in the shell. The
 kernel still runs its own serial shell for debugging and tests.
 
 ## Contributing

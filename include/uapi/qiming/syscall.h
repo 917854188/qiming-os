@@ -80,6 +80,17 @@
 #define QK_O_TRUNC      01000
 #define QK_O_APPEND     02000
 
+/* mmap() protection and mapping flags.  Only anonymous private mappings are
+ * supported so far: flags must include QK_MAP_ANONYMOUS, must not include
+ * QK_MAP_SHARED, fd must be -1 and offset must be 0. */
+#define QK_PROT_NONE  0
+#define QK_PROT_READ  1
+#define QK_PROT_WRITE 2
+#define QK_MAP_SHARED    0x01
+#define QK_MAP_PRIVATE   0x02
+#define QK_MAP_FIXED     0x10
+#define QK_MAP_ANONYMOUS 0x20
+
 /* openat() dirfd meaning "the process's current working directory". */
 #define QK_AT_FDCWD (-100)
 

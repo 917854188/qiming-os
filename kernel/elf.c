@@ -119,3 +119,27 @@ int elf_load(u64 *pml4, const u8 *image, u64 size, u64 *entry)
     *entry = eh->e_entry;
     return 0;
 }
+
+u64 elf_image_end(const u8 *image, u64 size)
+{
+    if (size < sizeof(elf64_ehdr_t))
+        return 0;
+    const elf64_ehdr_t *eh = (const elf64_ehdr_t *)image;
+    if (eh->e_phentsize != sizeof(elf64_phdr_t) || eh->e_phnum == 0)
+        return 0;
+    if (eh->e_phoff > size || (u64)eh->e_phnum * sizeof(elf64_phdr_t) > size - eh->e_phoff)
+        return 0;
+    const elf64_phdr_t *ph = (const elf64_phdr_t *)(image + eh->e_phoff);
+    u64 end = 0;
+    for (u16 i = 0; i < eh->e_phnum; i++) {
+        if (ph[i].p_type != PT_LOAD || ph[i].p_memsz == 0)
+            continue;
+        u64 seg_end = ph[i].p_vaddr + ph[i].p_memsz;
+        if (seg_end < ph[i].p_vaddr) /* overflow */
+            return 0;
+        u64 aligned = ALIGN_UP(seg_end, PAGE_SIZE);
+        if (aligned > end)
+            end = aligned;
+    }
+    return end;
+}

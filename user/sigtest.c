@@ -151,7 +151,7 @@ void qk_sigtest_start(long *sp)
     long cr = syscall3(QK_SYS_getcwd, (long)cwd, sizeof(cwd), 0);
     check(fd >= 0 && fr == 0 && cr > 0 && cwd[0] == '/' && cwd[1] == 'e'
           && cwd[2] == 't' && cwd[3] == 'c' && cwd[4] == '\0',
-          "fchdir on /etc -> getcwd \"\/etc\"");
+          "fchdir on /etc -> getcwd \"/etc\"");
     if (fd >= 0)
         syscall1(QK_SYS_close, fd);
     syscall1(QK_SYS_chdir, (long)"/");

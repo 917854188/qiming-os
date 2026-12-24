@@ -16,4 +16,11 @@
  */
 int elf_load(u64 *pml4, const u8 *image, u64 size, u64 *entry);
 
+/*
+ * Return the page-aligned end of the highest PT_LOAD segment of `image`
+ * (the initial program break for the heap), or 0 if the image has no
+ * loadable segment.
+ */
+u64 elf_image_end(const u8 *image, u64 size);
+
 #endif /* QK_ELF_H */

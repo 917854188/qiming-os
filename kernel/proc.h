@@ -9,6 +9,22 @@
 #define USER_STACK_PAGES 4           /* 16 KiB user stack */
 #define USER_ADDR_LIMIT  (1ULL << 47) /* user addresses must be below this */
 
+/* The heap (brk) lives between the end of the loaded image and the bottom of
+ * the user stack.  Anonymous mmap() regions are handed out from a separate
+ * 256 MiB window above the stack, growing upwards. */
+#define USER_HEAP_LIMIT  (USER_STACK_TOP - (u64)USER_STACK_PAGES * 4096)
+#define USER_MMAP_BASE   0x10000000ULL
+#define USER_MMAP_LIMIT  0x20000000ULL
+#define PROC_MAX_VMAS    32
+
+/* One anonymous mmap() region: [start, start + len), page aligned. */
+struct qk_vma {
+    u64 start;
+    u64 len;
+    u32 used;
+    u32 pad;
+};
+
 /* Per-process open file table. File descriptors 0..15 index this table
  * directly.  Descriptors 0, 1 and 2 start out as the console (stdin, stdout,
  * stderr) and may be replaced with dup2(); other descriptors start at 3. */
@@ -78,6 +94,24 @@ int proc_current_pid(void);
 
 /* Short name of the calling thread's process (never NULL). */
 const char *proc_current_name(void);
+
+/* brk(): set the end of the heap to `addr` and return the new break (page
+ * frames are allocated zeroed when growing and freed when shrinking).  With
+ * addr == 0 the current break is returned unchanged.  Returns the new break
+ * or -QK_ENOMEM if `addr` is below the start break or above the heap limit. */
+i64 proc_brk(u64 addr);
+
+/* mmap(): create an anonymous private mapping of `len` bytes.  `addr` is a
+ * placement hint (honoured only with QK_MAP_FIXED); `fd` must be -1 and
+ * `offset` must be 0.  A free gap in [USER_MMAP_BASE, USER_MMAP_LIMIT) is
+ * chosen first-fit and zeroed pages are mapped there.  Returns the mapping
+ * address or -errno (-EINVAL, -ENOMEM). */
+i64 proc_mmap(u64 addr, u64 len, u64 prot, u64 flags, i64 fd, u64 offset);
+
+/* munmap(): unmap and free the pages of [addr, addr + len) within the mmap
+ * window and shrink/split/remove the matching VMA entries.  Returns 0 or
+ * -errno (-EINVAL, -ENOMEM when a split needs a free VMA slot). */
+i64 proc_munmap(u64 addr, u64 len);
 
 /* Send signal `sig` (1..31; 0 only checks that the process exists) to process
  * `pid`. Signals are queued on the target process; the default action of

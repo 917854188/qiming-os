@@ -619,6 +619,21 @@ static i64 sys_gettimeofday(u64 utv, u64 utz)
     return 0;
 }
 
+static i64 sys_brk(u64 addr)
+{
+    return proc_brk(addr);
+}
+
+static i64 sys_mmap(u64 addr, u64 len, u64 prot, u64 flags, u64 ufd, u64 uoffset)
+{
+    return proc_mmap(addr, len, prot, flags, (i64)ufd, uoffset);
+}
+
+static i64 sys_munmap(u64 addr, u64 len)
+{
+    return proc_munmap(addr, len);
+}
+
 static void sys_exit(u64 code)
 {
     proc_exit_current((int)code);
@@ -638,6 +653,7 @@ void syscall_dispatch(trap_frame_t *tf)
 
     u64 nr = tf->rax;
     u64 a1 = tf->rdi, a2 = tf->rsi, a3 = tf->rdx, a4 = tf->r10;
+    u64 a5 = tf->r8, a6 = tf->r9; /* fifth and sixth arguments (mmap) */
     i64 ret;
 
     switch (nr) {
@@ -719,6 +735,15 @@ void syscall_dispatch(trap_frame_t *tf)
         break;
     case QK_SYS_waitpid:
         ret = sys_waitpid(a1, a2, a3);
+        break;
+    case QK_SYS_mmap:
+        ret = sys_mmap(a1, a2, a3, a4, a5, a6);
+        break;
+    case QK_SYS_munmap:
+        ret = sys_munmap(a1, a2);
+        break;
+    case QK_SYS_brk:
+        ret = sys_brk(a1);
         break;
     default:
         ret = -QK_ENOSYS;

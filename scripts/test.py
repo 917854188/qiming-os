@@ -167,8 +167,9 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(11 files" in boot or "(4 files" in boot), boot)
-        has_userland = "(11 files" in boot
+              and ("(12 files" in boot or "(11 files" in boot or "(5 files" in boot
+                   or "(4 files" in boot), boot)
+        has_userland = "(12 files" in boot or "(11 files" in boot
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
               and "ata0 (" in boot, boot)
@@ -617,6 +618,24 @@ def main():
             check("kill: the userland kill utility reports ESRCH for a missing pid",
                   "kill: 9999: no such process" in out
                   and "run: pid %d exited with status 1" % (sig_pid + 4) in out, out)
+
+        # Heap and anonymous mappings: /bin/heaptest is embedded in the
+        # initrd; it grows/shrinks the brk heap, maps and unmaps anonymous
+        # pages, checks error cases and forks children (pid heap_pid+1 dies
+        # with SIGSEGV on a munmap()ed page, heap_pid+2 checks fork copies).
+        heap_pid = sig_pid + 5
+        out = s.command("run /bin/heaptest", timeout=20.0)
+        print("---- heaptest output ----")
+        print(out)
+        print("------------------------")
+        check("heaptest: brk grows and shrinks a zeroed heap, mmap/munmap work",
+              "heaptest: 11 passed, 0 failed" in out
+              and "heaptest: FAIL" not in out
+              and "run: pid %d exited with status 0" % heap_pid in out, out)
+        check("heaptest: reading a munmap()ed page kills the child with SIGSEGV",
+              "heaptest: PASS child reading a munmap()ed page dies with SIGSEGV" in out
+              and "[fault] pid %d (heaptest): killed by signal 11 (status 139)"
+              % (heap_pid + 1) in out, out)
 
         # Final test: deliberate panic prints a diagnostic and halts the CPU.
         start = s.cursor

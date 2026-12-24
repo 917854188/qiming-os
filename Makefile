@@ -80,7 +80,8 @@ $(BUILD)/user/%.elf: $(BUILD)/user/%.o user/user.ld
 	$(LD) $(USER_LDFLAGS) -o $@ $<
 
 # Initrd contents: /sbin/init (the init ELF), /bin/hello (execve demo),
-# /bin/sigtest (signal/small-syscall check) and /etc/motd.
+# /bin/sigtest (signal/small-syscall check), /bin/heaptest (brk/mmap check)
+# and /etc/motd.
 $(BUILD)/initrd/root/sbin/init: $(BUILD)/user/init.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
@@ -93,11 +94,15 @@ $(BUILD)/initrd/root/bin/sigtest: $(BUILD)/user/sigtest.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
 
+$(BUILD)/initrd/root/bin/heaptest: $(BUILD)/user/heaptest.elf
+	@mkdir -p $(dir $@)
+	cp $< $@
+
 $(BUILD)/initrd/root/etc/motd:
 	@mkdir -p $(dir $@)
 	printf 'QimingOS 0.1.0 -- hello from the ramfs\n' > $@
 
-$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/bin/sigtest $(BUILD)/initrd/root/etc/motd $(USERLAND_BINS)
+$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/bin/sigtest $(BUILD)/initrd/root/bin/heaptest $(BUILD)/initrd/root/etc/motd $(USERLAND_BINS)
 	$(PYTHON) tools/mkinitrd.py $@ $(BUILD)/initrd/root
 
 ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)

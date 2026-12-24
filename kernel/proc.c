@@ -36,6 +36,9 @@ struct proc {
     char name[24];
     struct qk_file fds[PROC_MAX_FDS];
     struct vfs_node *cwd;
+    u64 brk_start; /* initial program break (end of the loaded image) */
+    u64 brk_cur;   /* current program break */
+    struct qk_vma vmas[PROC_MAX_VMAS]; /* anonymous mmap() regions */
 };
 
 static struct proc procs[MAX_PROCS];
@@ -208,6 +211,12 @@ static int spawn_image_argv(const u8 *image, u64 size, const char *name,
         irq_restore(flags);
         return -1;
     }
+    u64 img_end = elf_image_end(image, size);
+    if (img_end == 0 || img_end > USER_HEAP_LIMIT) {
+        paging_destroy_user_space(pml4_phys);
+        irq_restore(flags);
+        return -1;
+    }
 
     if (map_user_stack(pml4) != 0) {
         paging_destroy_user_space(pml4_phys);
@@ -252,6 +261,9 @@ static int spawn_image_argv(const u8 *image, u64 size, const char *name,
     procs[idx].pending_signals = 0;
     init_console_fds(&procs[idx]);
     procs[idx].cwd = vfs_root();
+    procs[idx].brk_start = img_end;
+    procs[idx].brk_cur = img_end;
+    memset(procs[idx].vmas, 0, sizeof(procs[idx].vmas));
     strncpy(procs[idx].name, name, sizeof(procs[idx].name) - 1);
     procs[idx].name[sizeof(procs[idx].name) - 1] = '\0';
 
@@ -341,6 +353,34 @@ int proc_fork(const trap_frame_t *tf)
         }
     }
 
+    /* Copy the anonymous mmap() regions (the heap lies below the stack and
+     * was already copied by the loop above). */
+    for (int v = 0; v < PROC_MAX_VMAS; v++) {
+        struct qk_vma *vma = &parent->vmas[v];
+        if (!vma->used || vma->len == 0)
+            continue;
+        for (u64 va = vma->start; va < vma->start + vma->len; va += PAGE_SIZE) {
+            u64 fl = 0;
+            u64 pa = paging_translate_ex(parent->pml4, va, &fl);
+            if (!pa || !(fl & PTE_USER))
+                continue;
+            u64 npa = pmm_alloc_frame();
+            if (!npa) {
+                paging_destroy_user_space(child_phys);
+                irq_restore(flags);
+                return -QK_ENOMEM;
+            }
+            memcpy((void *)phys_to_virt(npa),
+                   (const void *)phys_to_virt(pa & ~(PAGE_SIZE - 1)), PAGE_SIZE);
+            if (!paging_map(child, va, npa, PTE_USER | (fl & PTE_RW) | PTE_PRESENT)) {
+                pmm_free_frame(npa);
+                paging_destroy_user_space(child_phys);
+                irq_restore(flags);
+                return -QK_ENOMEM;
+            }
+        }
+    }
+
     int pid = next_pid++;
     int tid = sched_clone_user(parent->name, child_phys, tf);
     if (tid < 0) {
@@ -374,6 +414,9 @@ int proc_fork(const trap_frame_t *tf)
             pipe_retain_read(procs[idx].fds[fd].pipe);
     }
     procs[idx].cwd = parent->cwd ? parent->cwd : vfs_root();
+    procs[idx].brk_start = parent->brk_start;
+    procs[idx].brk_cur = parent->brk_cur;
+    memcpy(procs[idx].vmas, parent->vmas, sizeof(procs[idx].vmas));
 
     irq_restore(flags);
     return pid;
@@ -441,6 +484,11 @@ int proc_execve(const char *path, u64 uargv, trap_frame_t *tf)
         paging_destroy_user_space(new_phys);
         return -QK_EINVAL;
     }
+    u64 new_end = elf_image_end(image, size);
+    if (new_end == 0 || new_end > USER_HEAP_LIMIT) {
+        paging_destroy_user_space(new_phys);
+        return -QK_EINVAL;
+    }
     if (map_user_stack(newp) != 0) {
         paging_destroy_user_space(new_phys);
         return -QK_ENOMEM;
@@ -466,6 +514,11 @@ int proc_execve(const char *path, u64 uargv, trap_frame_t *tf)
     const char *base = path_basename(path);
     strncpy(p->name, base, sizeof(p->name) - 1);
     p->name[sizeof(p->name) - 1] = '\0';
+    /* The new image gets a fresh heap at the end of its highest segment and
+     * no anonymous mappings; the old ones die with the old address space. */
+    p->brk_start = new_end;
+    p->brk_cur = new_end;
+    memset(p->vmas, 0, sizeof(p->vmas));
 
     sched_set_user_cr3(new_phys);
     sched_set_current_name(base);
@@ -482,6 +535,221 @@ int proc_execve(const char *path, u64 uargv, trap_frame_t *tf)
     tf->error = 0;
     tf->rax = 0;
 
+    return 0;
+}
+
+/* ---- heap (brk) and anonymous mappings -------------------------------- */
+
+/* Free the user page at `va` if it is mapped. */
+static void unmap_user_page(struct proc *p, u64 va)
+{
+    u64 fl = 0;
+    u64 pa = paging_translate_ex(p->pml4, va, &fl);
+    if (!pa || !(fl & PTE_USER))
+        return;
+    paging_unmap(p->pml4, va);
+    pmm_free_frame(pa & ~(PAGE_SIZE - 1));
+}
+
+/* Allocate a zeroed writable user page at `va`, which must be unmapped. */
+static int map_zero_page(struct proc *p, u64 va)
+{
+    if (paging_translate(p->pml4, va) != 0)
+        return -1;
+    u64 pa = pmm_alloc_frame();
+    if (!pa)
+        return -1;
+    memset((void *)phys_to_virt(pa), 0, PAGE_SIZE);
+    if (!paging_map(p->pml4, va, pa, PTE_USER | PTE_RW)) {
+        pmm_free_frame(pa);
+        return -1;
+    }
+    return 0;
+}
+
+i64 proc_brk(u64 addr)
+{
+    struct proc *p = proc_current();
+    if (!p)
+        return -QK_ENOMEM;
+    if (addr == 0)
+        return (i64)p->brk_cur;
+    if (addr < p->brk_start || addr > USER_HEAP_LIMIT)
+        return -QK_ENOMEM;
+
+    u64 old = p->brk_cur;
+    if (addr > old) {
+        u64 first = ALIGN_UP(old, PAGE_SIZE);
+        for (u64 va = first; va < addr; va += PAGE_SIZE) {
+            if (map_zero_page(p, va) != 0) {
+                for (u64 rb = first; rb < va; rb += PAGE_SIZE)
+                    unmap_user_page(p, rb);
+                return -QK_ENOMEM;
+            }
+        }
+    } else if (addr < old) {
+        for (u64 va = ALIGN_UP(addr, PAGE_SIZE); va < ALIGN_UP(old, PAGE_SIZE); va += PAGE_SIZE)
+            unmap_user_page(p, va);
+    }
+    p->brk_cur = addr;
+    return (i64)addr;
+}
+
+static u64 vma_end(const struct qk_vma *v)
+{
+    return v->start + v->len;
+}
+
+static bool vma_range_free(struct proc *p, u64 start, u64 len)
+{
+    u64 end = start + len;
+    for (int i = 0; i < PROC_MAX_VMAS; i++) {
+        if (!p->vmas[i].used)
+            continue;
+        if (start < vma_end(&p->vmas[i]) && end > p->vmas[i].start)
+            return false;
+    }
+    return true;
+}
+
+i64 proc_mmap(u64 addr, u64 len, u64 prot, u64 flags, i64 fd, u64 offset)
+{
+    struct proc *p = proc_current();
+    if (!p)
+        return -QK_ENOMEM;
+    if (len == 0)
+        return -QK_EINVAL;
+    if (prot & ~(u64)(QK_PROT_READ | QK_PROT_WRITE))
+        return -QK_EINVAL;
+    if (!(flags & QK_MAP_ANONYMOUS) || (flags & QK_MAP_SHARED))
+        return -QK_EINVAL;
+    if (flags & ~(u64)(QK_MAP_ANONYMOUS | QK_MAP_PRIVATE | QK_MAP_FIXED))
+        return -QK_EINVAL;
+    if (fd != -1 || offset != 0)
+        return -QK_EINVAL;
+    if (len > USER_MMAP_LIMIT - USER_MMAP_BASE)
+        return -QK_ENOMEM;
+
+    u64 pages = ALIGN_UP(len, PAGE_SIZE);
+    int slot = -1;
+    for (int i = 0; i < PROC_MAX_VMAS; i++) {
+        if (!p->vmas[i].used) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0)
+        return -QK_ENOMEM;
+
+    u64 start;
+    if (flags & QK_MAP_FIXED) {
+        if ((addr & (PAGE_SIZE - 1)) != 0 || addr < USER_MMAP_BASE ||
+            addr > USER_MMAP_LIMIT - pages)
+            return -QK_EINVAL;
+        if (!vma_range_free(p, addr, pages))
+            return -QK_ENOMEM;
+        start = addr;
+    } else {
+        /* First-fit gap search: push the candidate past any overlapping VMA
+         * until it clears all of them. */
+        start = USER_MMAP_BASE;
+        for (;;) {
+            bool moved = false;
+            for (int i = 0; i < PROC_MAX_VMAS; i++) {
+                struct qk_vma *v = &p->vmas[i];
+                if (!v->used)
+                    continue;
+                if (start < vma_end(v) && start + pages > v->start) {
+                    start = ALIGN_UP(vma_end(v), PAGE_SIZE);
+                    moved = true;
+                }
+            }
+            if (!moved)
+                break;
+        }
+        if (start > USER_MMAP_LIMIT - pages)
+            return -QK_ENOMEM;
+    }
+
+    for (u64 va = start; va < start + pages; va += PAGE_SIZE) {
+        if (map_zero_page(p, va) != 0) {
+            for (u64 rb = start; rb < va; rb += PAGE_SIZE)
+                unmap_user_page(p, rb);
+            return -QK_ENOMEM;
+        }
+    }
+    p->vmas[slot].start = start;
+    p->vmas[slot].len = pages;
+    p->vmas[slot].used = 1;
+    p->vmas[slot].pad = (u32)prot;
+    return (i64)start;
+}
+
+i64 proc_munmap(u64 addr, u64 len)
+{
+    struct proc *p = proc_current();
+    if (!p)
+        return -QK_ENOMEM;
+    if (len == 0 || (addr & (PAGE_SIZE - 1)) != 0)
+        return -QK_EINVAL;
+    if (addr < USER_MMAP_BASE || addr > USER_MMAP_LIMIT)
+        return -QK_EINVAL;
+    u64 pages = ALIGN_UP(len, PAGE_SIZE);
+    if (pages > USER_MMAP_LIMIT - addr)
+        return -QK_EINVAL;
+    u64 end = addr + pages;
+
+    /* Every VMA strictly containing the range would need a second slot for
+     * its tail; make sure enough free slots exist before changing anything. */
+    int splits = 0, free_slots = 0;
+    for (int i = 0; i < PROC_MAX_VMAS; i++) {
+        struct qk_vma *v = &p->vmas[i];
+        if (!v->used)
+            free_slots++;
+        else if (addr > v->start && end < vma_end(v))
+            splits++;
+    }
+    if (splits > free_slots)
+        return -QK_ENOMEM;
+
+    for (int i = 0; i < PROC_MAX_VMAS; i++) {
+        struct qk_vma *v = &p->vmas[i];
+        if (!v->used)
+            continue;
+        u64 vs = v->start, ve = vma_end(v);
+        if (ve <= addr || vs >= end)
+            continue;
+        u64 lo = MAX(vs, addr), hi = MIN(ve, end);
+        for (u64 va = lo; va < hi; va += PAGE_SIZE)
+            unmap_user_page(p, va);
+        if (lo == vs && hi == ve) {
+            v->used = 0;
+            v->start = 0;
+            v->len = 0;
+            v->pad = 0;
+        } else if (lo == vs) {
+            v->start = hi; /* trim the head */
+            v->len = ve - hi;
+        } else if (hi == ve) {
+            v->len = lo - vs; /* trim the tail */
+        } else {
+            /* Split: [vs, lo) stays here, [hi, ve) starts a new entry. */
+            int slot = -1;
+            for (int j = 0; j < PROC_MAX_VMAS; j++) {
+                if (!p->vmas[j].used) {
+                    slot = j;
+                    break;
+                }
+            }
+            if (slot < 0)
+                return -QK_ENOMEM; /* pre-checked above */
+            v->len = lo - vs;
+            p->vmas[slot].start = hi;
+            p->vmas[slot].len = ve - hi;
+            p->vmas[slot].used = 1;
+            p->vmas[slot].pad = v->pad;
+        }
+    }
     return 0;
 }
 
@@ -526,6 +794,9 @@ int proc_wait4(int pid, int *raw_status)
                 procs[i].pending_signals = 0;
                 memset(procs[i].fds, 0, sizeof(procs[i].fds));
                 procs[i].cwd = NULL;
+                procs[i].brk_start = 0;
+                procs[i].brk_cur = 0;
+                memset(procs[i].vmas, 0, sizeof(procs[i].vmas));
                 if (raw_status)
                     *raw_status = code;
                 paging_destroy_user_space(pml4_phys);
@@ -656,6 +927,9 @@ int proc_wait(int pid, int *status)
             p->parent_pid = 0;
             memset(p->fds, 0, sizeof(p->fds));
             p->cwd = NULL;
+            p->brk_start = 0;
+            p->brk_cur = 0;
+            memset(p->vmas, 0, sizeof(p->vmas));
             if (status)
                 *status = code;
             paging_destroy_user_space(pml4_phys);

@@ -73,10 +73,20 @@ ignored, delivery on syscall return and on the timer tick; plus `gettimeofday`
 (PIT), `fchdir` and `waitpid`, the embedded `/bin/sigtest` (`user/sigtest.c`)
 and the userland `kill` utility (initrd is 11 files: `/sbin/init`,
 `/bin/hello`, `/bin/sigtest`, `/etc/motd`,
-`/bin/{sh,echo,cat,ls,rm,mkdir,kill}`). The headless suite passes 119/119
-checks at 2 GiB, 118/118 at 1536M and 117/117 at 1024M, including a two-session
-persistence test on the data disk. Not yet: `brk`/`mmap`, signal handlers and
-`ioctl`, and the kernel shell being replaced by `/bin/sh` running as pid 1 in
+`/bin/{sh,echo,cat,ls,rm,mkdir,kill}`). Slice 1.8 adds the process heap and
+anonymous mappings: `brk` (heap from the end of the loaded image up to
+`0x7FC000`, zero-filled pages, shrink returns frames), `mmap`/`munmap`
+(anonymous private mappings, 32 VMAs, first-fit or `MAP_FIXED` in the
+`0x10000000..0x20000000` window, 256 MiB per mapping, copy-on-fork, unmapped
+by `execve`), six-argument syscalls (`R8`/`R9`), the embedded
+`/bin/heaptest` (`user/heaptest.c`, 11 checks including a child that faults
+on an unmapped page) and the userland `qk_brk`/`qk_mmap`/`qk_munmap` and
+`qk_syscall6` wrappers (initrd is 12 files: `/sbin/init`, `/bin/hello`,
+`/bin/sigtest`, `/bin/heaptest`, `/etc/motd`,
+`/bin/{sh,echo,cat,ls,rm,mkdir,kill}`). The headless suite passes 121/121
+checks at 2 GiB, 120/120 at 1536M and 119/119 at 1024M, including a two-session
+persistence test on the data disk. Not yet: signal handlers and `ioctl`,
+and the kernel shell being replaced by `/bin/sh` running as pid 1 in
 ring 3.
 
 - GDT with TSS, ring 3 code/data segments, syscall/sysret (or int 0x80 first),

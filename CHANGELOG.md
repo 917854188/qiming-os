@@ -141,6 +141,23 @@ All notable user-visible changes are recorded here. The format follows
   SIGTERM/SIGUSR1 kills, `waitpid` status 1792, `-ESRCH` and signal-0 probes,
   `fchdir` to `/etc`, `gettimeofday`); new `qiming-userland` program `kill`
   (`kill [-SIGNAL] PID...`, `--list`) and `qk_strerror` now knows `ESRCH`.
+- Heap and anonymous mappings (M2 slice 1.8): `brk` grows the process heap
+  from the page-aligned end of the loaded image (`elf_image_end()`) up to
+  `0x7FC000` just below the user stack, mapping zero-filled pages on growth
+  and returning frames on shrink; `mmap` creates anonymous private mappings
+  (`MAP_ANONYMOUS`, optional `MAP_FIXED`, `fd=-1`, `offset=0`, `PROT_*` flags,
+  at most 256 MiB) in the `0x10000000..0x20000000` window tracked by 32
+  `struct qk_vma` entries per process (first-fit gap search, zero-filled
+  pages); `munmap` unmaps, trims, splits or removes VMAs and frees the pages;
+  mappings and the break are copied by `fork`, reset by `execve` and released
+  on exit. The syscall dispatcher now passes all six argument registers
+  (`RDI`, `RSI`, `RDX`, `R10`, `R8`, `R9`; `mmap` reads five of them).
+  New embedded program `/bin/heaptest` (`user/heaptest.c`, 11 checks: initial
+  break alignment, zero-filled growth, read-back, shrink/regrow, `-ENOMEM`
+  below the start, anonymous mapping, non-overlap, hole reuse, `-EINVAL`
+  arguments, a child faulting on an unmapped page with SIGSEGV, heap
+  copy-on-fork); new `qiming-userland` wrappers `qk_brk`, `qk_mmap`,
+  `qk_munmap` and a six-argument `qk_syscall6`.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -154,16 +171,19 @@ All notable user-visible changes are recorded here. The format follows
   persistence across a reboot — the second QEMU session reads back the files
   written in the first), the signal/small-syscall
   checks (`run /bin/sigtest`: kernel `[signal]` lines for SIGTERM/SIGUSR1 and
-  the 6 program checks) and — when the userland is packed — the `run`/`sh`
+  the 6 program checks), the heap/mapping checks (`run /bin/heaptest`: 11
+  program checks plus the `[fault]` line for the child that reads an unmapped
+  page) and — when the userland is packed — the `run`/`sh`
   scenarios described above plus pipe/redirection scenarios (`echo | cat`,
   `echo > file` + `cat`, `>>` append and `<` input redirection, a three-stage
   pipeline, last-stage exit status) and the `kill` utility reporting `ESRCH`;
-  defaults to `-m 2048M` (119 checks; `QEMU_MEM=1536M` gives 118,
-  `QEMU_MEM=1024M` gives 117), and CI runs the 2048M and 1536M matrices.
-- Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/etc/motd` plus
+  defaults to `-m 2048M` (121 checks; `QEMU_MEM=1536M` gives 120,
+  `QEMU_MEM=1024M` gives 119), and CI runs the 2048M and 1536M matrices.
+- Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
+  `/etc/motd` plus
   `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir` and
-  `/bin/kill` when `qiming-userland` is present (11 files; the boot log reports
-  `ramfs mounted at / (11 files, ...)`, or 4 without the userland checkout).
+  `/bin/kill` when `qiming-userland` is present (12 files; the boot log reports
+  `ramfs mounted at / (12 files, ...)`, or 5 without the userland checkout).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `tools/mkfs.py` QFS1 data disk image builder,
   `scripts/test.py` headless QEMU test suite,
@@ -231,7 +251,9 @@ All notable user-visible changes are recorded here. The format follows
   only the file's `size` bytes).
 - `scripts/test.py`: two truncation checks compared against literal
   backslash-`r`-backslash-`n` instead of CRLF; the ramfs boot check now
-  accepts 4 or 11 files so the QFS boot checks run in every configuration.
+  accepts 5 or 12 files so the QFS boot checks run in every configuration.
+- `user/sigtest.c`: an escaped `\"\/etc\"` literal produced a multi-character
+  constant warning; the test string is now `"/etc"`.
 
 ### Notes
 

@@ -33,8 +33,8 @@ trap frame (`cs=0x23`, `ss=0x1B` selectors), runs `syscall_dispatch`, and
 returns with `iretq` (`sysret` is reserved as a future optimisation). The
 trampoline is entered with `SFMASK=0x700` (interrupts enabled in user mode).
 Syscall arguments are passed in `RDI`, `RSI`, `RDX`, `R10`, `R8`, `R9` and the
-number in `RAX`; the current subset uses up to four arguments (`execve` and
-`wait4` read their fourth argument from `R10`).
+number in `RAX`; the kernel reads all six argument registers (`execve` and
+`wait4` use `R10`; `mmap` uses `R10`, `R8` and `R9`).
 
 ## Error numbers (`errno`)
 
@@ -64,9 +64,9 @@ pipe descriptors) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 4 | `stat` | `stat(path, buf)` | **implemented**: writes `struct qk_stat` (`u64 st_size`, `u32 st_mode`, `u32 st_pad`) to `buf`; `st_mode` is `S_IFREG=0100000` or `S_IFDIR=0040000`; relative paths resolve against the current directory; `-ENOENT`, `-ENOTDIR`, `-ENAMETOOLONG`, `-EFAULT` |
 | 5 | `fstat` | `fstat(fd, buf)` | **implemented**: like `stat` for an open fd (a console fd reports `S_IFCHR=0020000`, a pipe fd `S_IFIFO=0010000`, with a zero size); `-EBADF` if the fd is not open |
 | 6 | `lseek` | `lseek(fd, off, whence)` | **implemented**: `whence` is `SEEK_SET=0`, `SEEK_CUR=1` or `SEEK_END=2`; `off` may be negative but the resulting offset must be `>= 0`; the offset may be past current end of file (a subsequent write extends the file with zero bytes); returns the new absolute offset; `-EBADF` for a bad fd, `-EINVAL` for a bad `whence` or resulting negative offset, `-ESPIPE` on a console or pipe fd |
-| 7 | `mmap` | `mmap(addr, len, prot, flags, fd, off)` | file-backed and anonymous |
-| 8 | `munmap` | `munmap(addr, len)` | |
-| 9 | `brk` | `brk(addr)` | returns new break |
+| 7 | `mmap` | `mmap(addr, len, prot, flags, fd, off)` | **implemented** (anonymous private mappings only): `flags` must contain `MAP_ANONYMOUS=0x20`, must not contain `MAP_SHARED=0x01`, and may contain `MAP_PRIVATE=0x02` and `MAP_FIXED=0x10`; `fd` must be `-1` and `off` must be 0; `prot` is `PROT_NONE=0` or any of `PROT_READ=1`, `PROT_WRITE=2` (protection is not enforced on x86-64); `len` is rounded up to pages and must be at most 256 MiB; the mapping lives in the window `0x10000000..0x20000000` (32 VMAs per process): `addr` 0 picks the first free gap with a hint when `MAP_FIXED` is absent, and with `MAP_FIXED` the page-aligned `addr` must lie in the window and be unmapped; pages are freshly zero-filled (the mapping is lazily zeroed on first touch or eager, either way reads return zero); returns the start address, or `-ENOMEM` if the window is exhausted, `-EINVAL` for unsupported flags/prot/`fd`/`off` or a bad `MAP_FIXED` address; mappings are copied by `fork` and discarded by `execve`/exit |
+| 8 | `munmap` | `munmap(addr, len)` | **implemented**: unmaps the pages of anonymous mappings in `[addr, addr + len)` (rounded to pages; `addr` must be page aligned); parts of a mapping are unmapped and the VMA is trimmed or split, a fully covered VMA is removed, and pages are returned to the physical allocator; returns 0, `-EINVAL` for unaligned `addr` or zero `len`, `-ENOMEM` for addresses outside the mapping window |
+| 9 | `brk` | `brk(addr)` | **implemented**: the process heap starts at the end of the loaded image (`brk(0)` returns the current break; the initial break is the page-aligned end of the highest `PT_LOAD` segment); growing maps zero-filled anonymous pages, shrinking returns frames to the physical allocator and a later growth yields freshly zeroed pages; the heap may grow up to `0x7FC000` (just below the user stack): `addr` below the initial break or above that limit fails with `-ENOMEM` and leaves the break unchanged; returns the new break |
 | 10 | `exit` | `exit(status)` | **implemented**: terminates the current process; the kernel reaps it, frees its address space and unblocks `wait`; never returns |
 | 11 | `fork` | `fork()` | **implemented**: returns the child pid to the parent and 0 to the child; the child's user address space is a page-by-page copy of the parent's and execution resumes after `fork`; returns `-EAGAIN` if the process/thread tables are full or a page cannot be allocated |
 | 12 | `execve` | `execve(path, argv, envp)` | **implemented**: loads a static ELF64 image from the ramfs over the current process, builds a fresh address space and user stack carrying `[argc][argv...][NULL][envp NULL]`, and starts at the ELF entry point; `envp` is accepted and ignored (empty); returns `-ENOENT` if the file is missing, `-EINVAL` if it is not a loadable ELF64, `-ENOMEM` if image/stack pages cannot be allocated, `-E2BIG` if there are more than 32 arguments, an argument is longer than 127 bytes, or the new stack does not fit; on error the old image keeps running |
@@ -133,13 +133,15 @@ number and must be documented here in the same PR.
   window, `0xFFFFFFFFC0000000+` low physmap, `0xFFFFFF8080000000+` high
   physmap). Kernel pages are supervisor-only (`U/S=0`). `fork` copies the
   mapped user pages; `execve` and process exit free the old address space.
-- The user stack is 4 pages (16 KiB) at the top of user space. At process
-  entry (`execve`, or a process spawned by the kernel) `RSP` points to a
-  16-byte-aligned frame holding `argc`, the `argv` pointers, a NULL terminator
-  and a NULL `envp` terminator, as the SysV ABI expects at `_start`. User
-  addresses above `0x800000` are never mapped; user pointers are validated by
-  `copy_from_user` / `copy_to_user` against `USER_ADDR_LIMIT = 2^47` and the
-  process page table.
+- The user stack is 4 pages (16 KiB) at the top of user space (`RSP` starts at
+  `0x800000`). At process entry (`execve`, or a process spawned by the kernel)
+  `RSP` points to a 16-byte-aligned frame holding `argc`, the `argv` pointers,
+  a NULL terminator and a NULL `envp` terminator, as the SysV ABI expects at
+  `_start`. Between the end of the loaded image and the stack lies the heap
+  (`brk`, growing up to `0x7FC000`), and `mmap` maps anonymous pages in the
+  separate `0x10000000..0x20000000` window; nothing else is mapped. User
+  pointers are validated by `copy_from_user` / `copy_to_user` against
+  `USER_ADDR_LIMIT = 2^47` and the process page table.
 - Syscall entry switches to the per-process kernel stack (`tss.rsp0` /
   `cpu_kstack_top`) and returns to ring 3 via `iretq`. Faults raised in ring 3
   (`#PF`, `#GP`, `#UD`, `#DE`, `#BP`, `#OF`) are delivered as POSIX signals:
@@ -155,10 +157,11 @@ number and must be documented here in the same PR.
   current directory.
 - The embedded kernel programs (`user/init.c` → `/sbin/init`, `user/hello.c` →
   `/bin/hello`, `user/sigtest.c` → `/bin/sigtest` signal/small-syscall checks,
-  `user/fault.c` crash demo) are linked with `user/user.ld` and embedded in
+  `user/heaptest.c` → `/bin/heaptest` brk/mmap/munmap checks, `user/fault.c`
+  crash demo) are linked with `user/user.ld` and embedded in
   the kernel image by `kernel/userprog.asm`; `make` produces
-  `build/user/init.elf`, `build/user/hello.elf`, `build/user/sigtest.elf` and
-  `build/user/fault.elf`.
+  `build/user/init.elf`, `build/user/hello.elf`, `build/user/sigtest.elf`,
+  `build/user/heaptest.elf` and `build/user/fault.elf`.
   The full userland — `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill` and a
   tiny freestanding C library — lives in the separate repository
   [qiming-userland](https://github.com/917854188/qiming-userland) and is
@@ -168,8 +171,11 @@ number and must be documented here in the same PR.
 - `include/uapi/qiming/syscall.h` also defines the shared file structures:
   `struct qk_stat { u64 st_size; u32 st_mode; u32 st_pad; }`, the directory
   entry `struct qk_dirent64`, `QK_AT_FDCWD = -100`, `QK_SEEK_*`,
-  `QK_DT_*` and `QK_S_IF*` constants, the signal numbers (`QK_SIGHUP=1`
-  .. `QK_SIGCHLD=17`) and `struct qk_timeval { long tv_sec; long tv_usec; }`.
+  `QK_DT_*` and `QK_S_IF*` constants, the memory protection and mapping flags
+  (`QK_PROT_NONE=0`, `QK_PROT_READ=1`, `QK_PROT_WRITE=2`, `QK_MAP_SHARED=0x01`,
+  `QK_MAP_PRIVATE=0x02`, `QK_MAP_FIXED=0x10`, `QK_MAP_ANONYMOUS=0x20`), the
+  signal numbers (`QK_SIGHUP=1` .. `QK_SIGCHLD=17`) and
+  `struct qk_timeval { long tv_sec; long tv_usec; }`.
 - **Signals (subset)**: `kill(pid, sig)` queues a signal on a live process;
   the default action for every signal is termination with wait status
   `128 + sig` (the kernel logs `[signal] pid N (name): killed by signal S`),
