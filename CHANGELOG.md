@@ -319,6 +319,20 @@ All notable user-visible changes are recorded here. The format follows
   every configuration.
 - `user/sigtest.c`: an escaped `\"\/etc\"` literal produced a multi-character
   constant warning; the test string is now `"/etc"`.
+- The 1.5 GiB CI job lost six bytes ("hello ") from the middle of a pasted
+  command line: QEMU's stdio serial backend feeds a whole line into the 16-byte
+  16550 FIFO at once, so while the shell was busy echoing a character the FIFO
+  could overrun and drop bytes silently (receive was polled and the LSR
+  overrun bit was never inspected). Receive is now interrupt driven: the UART
+  raises the receive-data-available interrupt (IER `0x01`, 1-byte FIFO
+  trigger), IRQ4 is unmasked, and `serial_irq_handler()` drains the FIFO into
+  the 256-byte input ring; the polling path is kept for code that runs with
+  interrupts disabled. The harness's input stress test (100 lines at 2 GiB and
+  100 under single-threaded TCG with a CPU hog) showed no drops.
+- The `qiming> ` prompt could be printed before `[boot] boot complete.
+  Entering idle loop.` when the newly created shell thread was scheduled
+  immediately (reproduced with single-threaded TCG). `sched_create("shell")`
+  and the banner now run with interrupts disabled so the order is fixed.
 
 ### Notes
 

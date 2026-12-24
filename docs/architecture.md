@@ -53,7 +53,7 @@ command ends with status 139 = SIGSEGV; the shell keeps running).
 
 | Subsystem | Files | Notes |
 |---|---|---|
-| Console / serial / printf | `console.c`, `serial.c`, `printf.c` | COM1 (115200 8N1) + VGA text mode output; 8 KiB kernel log ring buffer (`dmesg`); `kprintf`/`panic` |
+| Console / serial / printf | `console.c`, `serial.c`, `input.c`, `printf.c` | COM1 (115200 8N1, 16-byte RX FIFO with a 1-byte trigger) + VGA text mode output; 8 KiB kernel log ring buffer (`dmesg`); receive is interrupt driven on IRQ4 (`serial_irq_handler` drains the FIFO into the 256-byte input ring shared with the keyboard) with a polling fallback used inside syscalls; `kprintf`/`panic` |
 | CPU / GDT | `cpu.c` | GDT + flat segments + TSS with IST for double faults; ring 3 segments (`0x1B` data, `0x23` code) and per-CPU `cpu_kstack_top` for `TSS.rsp0` |
 | Interrupts | `idt.c`, `interrupts.asm`, `pic.c` | IDT, exception handlers (full register/RIP/CR2 dump), IRQ dispatch, 8259 PIC remap |
 | Timer | `pit.c` | PIT at ~100 Hz, tick counter |
