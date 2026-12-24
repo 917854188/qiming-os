@@ -83,9 +83,14 @@ by `execve`), six-argument syscalls (`R8`/`R9`), the embedded
 on an unmapped page) and the userland `qk_brk`/`qk_mmap`/`qk_munmap` and
 `qk_syscall6` wrappers (initrd is 12 files: `/sbin/init`, `/bin/hello`,
 `/bin/sigtest`, `/bin/heaptest`, `/etc/motd`,
-`/bin/{sh,echo,cat,ls,rm,mkdir,kill}`). The headless suite passes 121/121
-checks at 2 GiB, 120/120 at 1536M and 119/119 at 1024M, including a two-session
-persistence test on the data disk. Not yet: signal handlers and `ioctl`,
+`/bin/{sh,echo,cat,ls,rm,mkdir,kill}`). Slice 1.9 widens the userland
+with six more utilities built on the existing syscalls — `cp` (copy files),
+`touch` (create files), `head -n` (first lines), `wc [-lwc]` (line/word/byte
+counts, multi-file totals), `grep [-vn]` (substring line matching, exit 0/1/2)
+and `sleep` (nanoseconds); the initrd now carries 18 files with the userland
+(`/bin/{sh,echo,cat,ls,rm,mkdir,kill,cp,touch,head,wc,grep,sleep}` plus the
+five embedded entries) and the suite passes 128/128 checks at 2 GiB, 127/127
+at 1536M and 126/126 at 1024M. Not yet: signal handlers and `ioctl`,
 and the kernel shell being replaced by `/bin/sh` running as pid 1 in
 ring 3.
 

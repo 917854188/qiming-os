@@ -162,7 +162,8 @@ number and must be documented here in the same PR.
   the kernel image by `kernel/userprog.asm`; `make` produces
   `build/user/init.elf`, `build/user/hello.elf`, `build/user/sigtest.elf`,
   `build/user/heaptest.elf` and `build/user/fault.elf`.
-  The full userland — `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill` and a
+  The full userland — `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`,
+  `touch`, `head`, `wc`, `grep`, `sleep` and a
   tiny freestanding C library — lives in the separate repository
   [qiming-userland](https://github.com/917854188/qiming-userland) and is
   packed into the initrd by `make USERLAND_DIR=../qiming-userland` (the

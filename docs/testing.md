@@ -35,7 +35,7 @@ again afterwards. A second `runuser` checks that process slots and page
 tables are reusable (pid 9, children 10, 11 and 12). `runfault` runs a ring-3 program
 that dereferences a bad pointer: it must print `user fault`, be killed with
 SIGSEGV (status 139) and leave the shell alive. When the initrd carries the
-userland programs (built from the separate `qiming-userland` repository, 12
+userland programs (built from the separate `qiming-userland` repository, 18
 ramfs files instead of 5), the suite drives those too: `run /bin/echo`,
 `run /bin/cat /etc/motd`, `run /bin/ls /bin` and `run /bin/ls -l /etc`,
 `run /bin/sh -c "echo sh-works; ls /bin"` (builtin plus a forked command),
@@ -65,7 +65,15 @@ freshly zeroed pages, `brk` below the start failing with `-ENOMEM`, anonymous
 hole reused by the next `mmap`, invalid arguments returning `-EINVAL`, a
 forked child that faults (`SIGSEGV`, status 11) on an unmapped page, and a
 `fork` child seeing a private copy of the heap; it prints `heaptest: 11 passed,
-0 failed` and exits 0.
+0 failed` and exits 0. When the userland is present, the coreutils are checked
+too: `run /bin/cp /etc/motd /tmpcopy.txt` then `run /bin/cat /tmpcopy.txt`
+(copied contents read back), `run /bin/touch /touched.txt` plus `run /bin/ls /`
+(empty file visible), `run /bin/sh -c "echo one > /lines.txt; echo two >>
+/lines.txt; echo three >> /lines.txt"` (sh redirections, one forked child per
+redirected builtin), `run /bin/head -n 2 /lines.txt` (first two lines only),
+`run /bin/wc -l /lines.txt` (`3 /lines.txt`), `run /bin/grep two /lines.txt`
+(status 0) and `run /bin/grep missing /lines.txt` (status 1), and
+`run /bin/sleep 1` (the host measures about a second).
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -89,10 +97,10 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 121 checks (with userland; 79 without). Set `QEMU_MEM` to run another
+reports 128 checks (with userland; 79 without). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(120 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (119 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(127 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (126 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with
@@ -103,8 +111,9 @@ Requirements: `qemu-system-x86_64`, Python 3.8+, `make`, `gcc`, `ld`,
 user-space programs come from a sibling checkout of
 [qiming-userland](https://github.com/917854188/qiming-userland):
 `Makefile` builds `$(USERLAND_DIR)` (default `../qiming-userland`) and packs
-`/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir` and
-`/bin/kill` into the initrd (12 ramfs files); without that checkout it silently builds the
+`/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
+`/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`, `/bin/grep` and
+`/bin/sleep` into the initrd (18 ramfs files); without that checkout it silently builds the
 kernel with only the embedded programs (5 ramfs files). The same `Makefile`
 builds `build/data.img` (QFS1, 64 entries × 64 KiB, 512 KiB data area) with
 `tools/mkfs.py`; `make run` attaches it as the second IDE disk so the shell

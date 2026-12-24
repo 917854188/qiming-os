@@ -26,7 +26,8 @@ kernel and its distributions follow.
   mappings for user processes, and userland programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
-  `rm`, `mkdir`, `kill`, packed into the initrd as `/bin/*`) work today
+  `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `wc`, `grep`, `sleep`, packed
+  into the initrd as `/bin/*`) work today
   (v0.1 not released yet)
 
 ## Repository layout
@@ -82,12 +83,14 @@ Documentation:
 The System V ABI used by the kernel is specified in
 [docs/syscall-abi.md](docs/syscall-abi.md); the shared headers live under
 [include/uapi/qiming/](include/uapi/qiming/). The userland utilities —
-`sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill` on a small freestanding C
+`sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `wc`,
+`grep`, `sleep` on a small freestanding C
 library — are developed in the separate repository
 [qiming-userland](https://github.com/917854188/qiming-userland). Clone it
 next to the kernel tree (`../qiming-userland`, or point `USERLAND_DIR` at it)
 and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`,
-`/bin/mkdir` and `/bin/kill` into the initrd; the shell command `run /bin/sh`
+`/bin/mkdir`, `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`,
+`/bin/grep` and `/bin/sleep` into the initrd; the shell command `run /bin/sh`
 then starts the ring-3 shell. The embedded `/bin/heaptest` (no userland
 checkout needed) exercises `brk`, `mmap` and `munmap` from ring 3: run
 `run /bin/heaptest` in the shell. The

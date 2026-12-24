@@ -158,6 +158,16 @@ All notable user-visible changes are recorded here. The format follows
   arguments, a child faulting on an unmapped page with SIGSEGV, heap
   copy-on-fork); new `qiming-userland` wrappers `qk_brk`, `qk_mmap`,
   `qk_munmap` and a six-argument `qk_syscall6`.
+- Userland coreutils (M2 slice 1.9): six more freestanding programs in
+  `qiming-userland`, written on the existing system calls — `cp` (copy a file
+  through a 512-byte buffer, creating or truncating the destination),
+  `touch` (create empty files), `head [-n N]` (first lines, `-n N`/`-nN`/`-N`
+  forms, multi-file `==> NAME <==` headers, stdin by default), `wc [-lwc]`
+  (lines/words/bytes, multi-file totals), `grep [-vn] PATTERN [FILE...]`
+  (substring line matching, exit 0/1/2, `--` option terminator) and
+  `sleep SECONDS...` (`qk_nanosleep`), all with `usage:`/`name: error`
+  diagnostics. `PROGS` is now the 13 tools
+  `sh echo cat ls rm mkdir kill cp touch head wc grep sleep`.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -176,14 +186,20 @@ All notable user-visible changes are recorded here. The format follows
   page) and — when the userland is packed — the `run`/`sh`
   scenarios described above plus pipe/redirection scenarios (`echo | cat`,
   `echo > file` + `cat`, `>>` append and `<` input redirection, a three-stage
-  pipeline, last-stage exit status) and the `kill` utility reporting `ESRCH`;
-  defaults to `-m 2048M` (121 checks; `QEMU_MEM=1536M` gives 120,
-  `QEMU_MEM=1024M` gives 119), and CI runs the 2048M and 1536M matrices.
+  pipeline, last-stage exit status), the `kill` utility reporting `ESRCH` and
+  the coreutils (`cp`, `touch`, `head`, `wc`, `grep`, `sleep`: copy/read back,
+  empty file visible in `ls`, `sh` writing a three-line file with
+  redirections, `head -n 2`, `wc -l`, matching and non-matching `grep` exit
+  statuses, and a `sleep 1` that takes about a second);
+  defaults to `-m 2048M` (128 checks; `QEMU_MEM=1536M` gives 127,
+  `QEMU_MEM=1024M` gives 126), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/etc/motd` plus
-  `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir` and
-  `/bin/kill` when `qiming-userland` is present (12 files; the boot log reports
-  `ramfs mounted at / (12 files, ...)`, or 5 without the userland checkout).
+  `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
+  `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`, `/bin/grep`
+  and `/bin/sleep` when `qiming-userland` is present (18 files; the boot log
+  reports `ramfs mounted at / (18 files, ...)`, or 5 without the userland
+  checkout).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `tools/mkfs.py` QFS1 data disk image builder,
   `scripts/test.py` headless QEMU test suite,
@@ -251,7 +267,7 @@ All notable user-visible changes are recorded here. The format follows
   only the file's `size` bytes).
 - `scripts/test.py`: two truncation checks compared against literal
   backslash-`r`-backslash-`n` instead of CRLF; the ramfs boot check now
-  accepts 5 or 12 files so the QFS boot checks run in every configuration.
+  accepts 5, 12 or 18 files so the QFS boot checks run in every configuration.
 - `user/sigtest.c`: an escaped `\"\/etc\"` literal produced a multi-character
   constant warning; the test string is now `"/etc"`.
 

@@ -167,9 +167,10 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(12 files" in boot or "(11 files" in boot or "(5 files" in boot
-                   or "(4 files" in boot), boot)
-        has_userland = "(12 files" in boot or "(11 files" in boot
+              and ("(18 files" in boot or "(12 files" in boot or "(11 files" in boot
+                   or "(5 files" in boot or "(4 files" in boot), boot)
+        has_userland = ("(18 files" in boot or "(12 files" in boot
+                        or "(11 files" in boot)
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
               and "ata0 (" in boot, boot)
@@ -636,6 +637,59 @@ def main():
               "heaptest: PASS child reading a munmap()ed page dies with SIGSEGV" in out
               and "[fault] pid %d (heaptest): killed by signal 11 (status 139)"
               % (heap_pid + 1) in out, out)
+
+        # Core userland utilities: cp/touch/head/wc/grep/sleep exercise the
+        # file and process syscalls the same way a normal distribution's
+        # tools would. Pid accounting: heaptest was heap_pid (79 with the
+        # userland) and its two forked children took heap_pid+1 and heap_pid+2,
+        # so these runs start at cp_pid = heap_pid+3 = 82. The sh -c line that
+        # redirects three echo builtins forks one child per redirected stage.
+        if has_userland:
+            cp_pid = heap_pid + 3
+            out = s.command("run /bin/cp /etc/motd /tmpcopy.txt", timeout=15.0)
+            out2 = s.command("run /bin/cat /tmpcopy.txt", timeout=15.0)
+            check("coreutils: cp copies a file that cat reads back",
+                  "run: pid %d exited with status 0" % cp_pid in out
+                  and "run: pid %d exited with status 0" % (cp_pid + 1) in out2
+                  and "hello from the ramfs" in out2, out + out2)
+
+            out = s.command("run /bin/touch /touched.txt", timeout=15.0)
+            out2 = s.command("run /bin/ls /", timeout=15.0)
+            check("coreutils: touch creates an empty file visible in ls",
+                  "run: pid %d exited with status 0" % (cp_pid + 2) in out
+                  and "touched.txt" in out2
+                  and "run: pid %d exited with status 0" % (cp_pid + 3) in out2,
+                  out + out2)
+
+            out = s.command('run /bin/sh -c "echo one > /lines.txt; echo two >> /lines.txt; echo three >> /lines.txt"',
+                            timeout=15.0)
+            check("coreutils: sh writes a three-line test file with redirections",
+                  "run: pid %d exited with status 0" % (cp_pid + 4) in out, out)
+
+            out = s.command("run /bin/head -n 2 /lines.txt", timeout=15.0)
+            check("coreutils: head prints only the first two lines",
+                  "one\r\ntwo\r\n" in out and "three" not in out
+                  and "run: pid %d exited with status 0" % (cp_pid + 8) in out, out)
+
+            out = s.command("run /bin/wc -l /lines.txt", timeout=15.0)
+            check("coreutils: wc -l counts the lines",
+                  "3 /lines.txt" in out
+                  and "run: pid %d exited with status 0" % (cp_pid + 9) in out, out)
+
+            out = s.command("run /bin/grep two /lines.txt", timeout=15.0)
+            out2 = s.command("run /bin/grep missing /lines.txt", timeout=15.0)
+            check("coreutils: grep finds a line and exits 1 when nothing matches",
+                  "two" in out and "one" not in out
+                  and "run: pid %d exited with status 0" % (cp_pid + 10) in out
+                  and "run: pid %d exited with status 1" % (cp_pid + 11) in out2,
+                  out + out2)
+
+            t0 = time.time()
+            out = s.command("run /bin/sleep 1", timeout=15.0)
+            elapsed = time.time() - t0
+            check("coreutils: sleep pauses for about a second",
+                  "run: pid %d exited with status 0" % (cp_pid + 12) in out
+                  and elapsed >= 0.7, out)
 
         # Final test: deliberate panic prints a diagnostic and halts the CPU.
         start = s.cursor
