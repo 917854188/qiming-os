@@ -15,14 +15,17 @@ a distribution needs userland and a filesystem.
 - Exit criteria: QEMU serial log shows the shell prompt, full self-test green,
   CI workflow runs on push.
 
-## M1 — Kernel completeness (in progress)
+## M1 — Kernel completeness (done, 2026-12-25)
 
 Status (2026-12-25): log ring buffer, exception reporting with full register
 dump and double-fault stack, timer sleep/wake, spinlocks, heap hardening,
 high physmap above 1 GiB and the extended self-tests are implemented. The
 headless suite passes 37/37 checks with `-m 2048M` and 36/36 with
-`-m 1536M` on the build server. Remaining: scrollback/pager, scheduler
-priority/fairness.
+`-m 1536M`; GitHub Actions CI is green on `d71facf` (run 51622463854) on
+Ubuntu 26.04 / GCC 15+ / QEMU 10.2.1 after pinning the kernel to baseline
+x86-64 (`-march=x86-64 -mno-avx -mno-avx2`) and fixing the panic-test serial
+race. Scrollback/pager and priority scheduling are deferred to M5; the
+round-robin scheduler already meets the exit criteria.
 
 - Robust console (`\r\n` handling, scrollback), kernel ring buffer for logs.
 - Exception reporting with faulting RIP/CS/CR2; double-fault stack.
@@ -34,7 +37,7 @@ priority/fairness.
 - Exit criteria: selftest extended to cover scheduler preemption, heap stress,
   paging map/unmap/check; QEMU run with `-m 2048` works.
 
-## M2 — User mode and syscall ABI v1
+## M2 — User mode and syscall ABI v1 (in progress)
 
 - GDT with TSS, ring 3 code/data segments, syscall/sysret (or int 0x80 first),
   per-process address space (higher-half kernel, user range split), process

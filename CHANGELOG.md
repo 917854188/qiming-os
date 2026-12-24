@@ -72,6 +72,17 @@ All notable user-visible changes are recorded here. The format follows
   that was a prompt echoed inside the ring-buffer dump, shifting every later
   command's output by one. `command()` now waits for the prompt to be the last
   bytes received (`wait_prompt()`).
+- CI runners moved to Ubuntu 26.04 (GCC 15+, QEMU 10.2): the default
+  `x86-64-v3` code generation produced 256-bit AVX moves that the default
+  `qemu64` CPU model does not support, so the kernel triple-faulted during
+  early boot (`#GP` -> `#DF`, `IDT` not yet loaded; RIP `0xffffffff80100df0`).
+  The kernel is now compiled with `-march=x86-64 -mno-avx -mno-avx2` pinned in
+  the top-level `Makefile`, independent of the host GCC's default `-march`.
+- `scripts/test.py` raced the serial console after `panic`/`fault`: it
+  snapshotted as soon as `KERNEL PANIC` arrived, before the message and register
+  dump were written (seen on a faster CI runner, failing "panic: diagnostic
+  printed"). Both tests now wait for the final `The system has been halted`
+  line before snapshotting.
 
 ### Notes
 

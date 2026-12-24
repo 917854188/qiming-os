@@ -85,3 +85,21 @@ at the top of `boot/stage2.asm` when debugging boot problems.
 1.5 GiB guest RAM) on every push to `main` and every pull request, and uploads
 the built image as an artifact.
 Other hosts (Gitee, GitLab, self-hosted) can reuse the same two commands.
+
+Notes from the first CI bring-up (GitHub-hosted `ubuntu-26.04`, GCC 15+,
+QEMU 10.2.1, NASM 3.01):
+
+- The kernel **must not depend on the host compiler's default `-march`**. On
+  Ubuntu 26.04 GCC defaults to `x86-64-v3` (AVX2); QEMU's default `qemu64`
+  CPU model rejects the resulting 256-bit AVX moves with `#GP`, which becomes
+  a triple fault because the kernel IDT is not loaded yet during early boot.
+  The Makefile pins `-march=x86-64 -mno-avx -mno-avx2` (plus `-mno-sse`,
+  `-mno-mmx`, `-mno-80387`); keep those flags when adding new compiler
+  options or toolchain files.
+- The workflow prints toolchain versions and, on failure, re-runs QEMU with
+  `-d int,cpu_reset,guest_errors -D /tmp/qemu.log` and greps/tails the log
+  (look for `check_exception`, `v=`, `Triple fault`), so a red run usually
+  explains itself in the job log.
+- `scripts/test.py` waits for the final `The system has been halted` line
+  after `panic`/`fault`; waiting only for `KERNEL PANIC` is racy because the
+  serial output arrives in several chunks.
