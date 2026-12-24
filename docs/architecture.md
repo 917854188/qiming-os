@@ -64,22 +64,23 @@ command ends with status 139 = SIGSEGV; the shell keeps running).
 | Scheduler | `sched.c` | round-robin preemption and timer sleep/wake (`sched_sleep_ms`); threads may be kernel threads or user processes (`sched_create_user`, `sched_clone_user`) and carry their own page table (`sched_set_user_cr3`); `MAX_THREADS = 16`; `spinlock.h` atomics; `threads`, `demo`, `sleep` commands |
 | Processes / ELF | `proc.c`, `elf.c` | process table (16 named slots, parent pid), `proc_fork`, `proc_execve` (path + `argv` from user space), `proc_wait4`, `proc_spawn_path`/`proc_spawn_path_argv` (ELF from the ramfs, optional `argv`), `proc_spawn_init` (boot `/sbin/init` as pid 1), `proc_spawn_fault`, `proc_wait`, `proc_exit_current`, per-process page tables with `copy_from_user`/`copy_to_user`, per-process file descriptor table (16 fds, `struct qk_file` with node/pipe/console/flags/offset, `proc_fd_*`, `proc_fd_alloc_pipe`, `proc_dup2`; fd 0/1/2 start as console descriptors and may be redirected with `dup2`; pipe references are retained by `fork`/`dup2` and released by `close` and process exit) and current directory (`proc_cwd`/`proc_set_cwd`, inherited by `fork`), static ELF64 loader, embedded `/sbin/init` (`user/init.c`), `/bin/hello` (`user/hello.c`) and crash demo (`user/fault.c`), all embedded by `kernel/userprog.asm`; `init` now also runs a pipe demo: `fork` + `dup2` of the write end + `execve("/bin/echo")`, parent reads `hello via pipe` from the read end |
 | Pipes | `pipe.c`, `pipe.h` | 16 kernel pipe objects, each a 4 KiB ring buffer with reader/writer counts; `pipe_create`, `pipe_retain_read/write`, `pipe_release_read/write`, `pipe_read_buf` (yields while empty and writers exist, returns 0 at EOF), `pipe_write_buf` (yields while full, returns `-EPIPE` when no readers remain); freed when both counts drop to zero |
-| VFS / ramfs | `vfs.c`, `vfs.h`, `tools/mkinitrd.py` | VFS front-end + RAM filesystem mounted at `/` from an embedded initrd (`initrd_start`..`initrd_end`). Archive format **QIR1**: `"QIR1"`, `u32 version=1`, `u32 entry_count`, then entries of `u32 name_len`, `u32 data_len`, name (path without leading `/`), data; directories are implicit in names. Supports lookup (`vfs_lookup`, `vfs_lookup_from`), create file, read, write (offset/extend), directory enumeration (`vfs_dir_entry`, `vfs_readdir`); limits: 64 files, 64 KiB per file. `make` packs `build/initrd/root` into `build/initrd.img`; the embedded programs give `/sbin/init`, `/bin/hello`, `/etc/motd`, and a sibling checkout of `qiming-userland` (`USERLAND_DIR`, default `../qiming-userland`) adds `/bin/sh`, `/bin/echo`, `/bin/cat` and `/bin/ls` (7 files total) |
-| Block layer | `blk.c`, `blk.h`, `ata.c` | device registry (`blk_register`/`blk_get`/`blk_find`/`blk_device_count`), `blk_read`/`blk_write` with sector bounds checks; 64 KiB `ram0` ramdisk (128 sectors) for tests, and a primary-master ATA PIO driver `ata0` (LBA28, 512-byte sectors, polling after each command) reading the boot image's LBA 64 `QMKB` header in selftest and `blkread` |
-| Syscalls / user mode | `syscall.c`, `sysentry.asm` | `syscall`/`sysret` MSRs, entry trampoline saving the trap frame on the process kernel stack and returning with `iretq`; implemented: `read`, `write`, `open`, `close`, `stat`, `fstat`, `lseek`, `openat`, `getcwd`, `chdir`, `getdents64`, `exit`, `getpid`, `nanosleep`, `sched_yield`, `fork`, `execve`, `wait4`, `pipe`, `dup2`; `read`/`write` dispatch on the descriptor kind (console, file, pipe); others return `-ENOSYS` |
-| Shell / self-test | `main.c`, `selftest.c` | serial command shell (`about`, `help`, `dmesg`, `ls`, `cat`, `lsblk`, `blkread`, `mem`, `e820`, `uptime`, `sleep`, `echo`, `threads`, `demo`, `selftest`, `run`, `runuser`, `runfault`, `fault`, `panic`); `run PATH [ARGS...]` starts an ELF from the ramfs with an `argv` and waits for it; the kernel starts `/sbin/init` as pid 1 and waits for it (`proc_wait`) before the shell starts; `selftest` runs 16 in-kernel checks at 2 GiB |
+| VFS / ramfs / QFS | `vfs.c`, `vfs.h`, `qfs.c`, `qfs.h`, `tools/mkinitrd.py`, `tools/mkfs.py` | VFS front-end with two backends selected per node (`VFS_BACKEND_RAM`, `VFS_BACKEND_QFS`). **ramfs** is mounted at `/` from an embedded initrd (`initrd_start`..`initrd_end`): archive format **QIR1** (`"QIR1"`, `u32 version=1`, `u32 entry_count`, entries of `u32 name_len`, `u32 data_len`, path, data; directories are implicit in names). Supports lookup (`vfs_lookup`, `vfs_lookup_from`), create file, read, write (offset/extend), `mkdir` (`vfs_mkdir_from`, ramfs only, `-EROFS` on QFS), `unlink` (`vfs_unlink_from`), directory enumeration; limits: 64 files, 64 KiB per file. **QFS1** lives on the second IDE disk (`ata1`, `build/data.img`, 512 KiB data area): LBA 0 superblock (`"QFS1"`, version 1, 512-byte blocks, 64-entry table at LBA 1, data from LBA 9), 64-byte entries (`name`, size, start block, block count, used), `tools/mkfs.py` builds the image, `qfs_init` validates and mounts it at `/disk` during boot (`vfs_ensure_dir` + `vfs_add_file`), and writes go back through `qfs_file_store()` → `blk_write()`/`ata_write()` + flush. `make` packs `build/initrd/root` into `build/initrd.img`; the embedded programs give `/sbin/init`, `/bin/hello`, `/etc/motd`, and a sibling checkout of `qiming-userland` (`USERLAND_DIR`, default `../qiming-userland`) adds `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm` and `/bin/mkdir` (9 files total) |
+| Block layer | `blk.c`, `blk.h`, `ata.c`, `tools/mkfs.py` | device registry (`blk_register`/`blk_get`/`blk_find`/`blk_device_count`), `blk_read`/`blk_write` with sector bounds checks; 64 KiB `ram0` ramdisk (128 sectors) for tests, and primary-master ATA PIO drivers `ata0` (boot image; LBA 28-bit reads in selftest/`blkread`) and `ata1` (QFS data disk, writes + `FLUSH CACHE`); `make` builds `build/data.img` and `make run` attaches it as the second IDE drive |
+| Syscalls / user mode | `syscall.c`, `sysentry.asm` | `syscall`/`sysret` MSRs, entry trampoline saving the trap frame on the process kernel stack and returning with `iretq`; implemented: `read`, `write`, `open`, `close`, `stat`, `fstat`, `lseek`, `openat`, `getcwd`, `chdir`, `getdents64`, `mkdir`, `unlink`, `exit`, `getpid`, `nanosleep`, `sched_yield`, `fork`, `execve`, `wait4`, `pipe`, `dup2`; `read`/`write` dispatch on the descriptor kind (console, file, pipe); others return `-ENOSYS` |
+| Shell / self-test | `main.c`, `selftest.c` | serial command shell (`about`, `help`, `dmesg`, `ls`, `cat`, `lsblk`, `blkread`, `mkfs`, `mount`, `mem`, `e820`, `uptime`, `sleep`, `echo`, `threads`, `demo`, `selftest`, `run`, `runuser`, `runfault`, `fault`, `panic`); `run PATH [ARGS...]` starts an ELF from the VFS with an `argv` and waits for it; the kernel starts `/sbin/init` as pid 1 and waits for it (`proc_wait`) before the shell starts; `selftest` runs 16 in-kernel checks at 2 GiB |
 | Panic | `panic.c` | prints message (or full exception frame) and halts |
 
 ## Planned work (not in tree yet)
 
-- The rest of the ABI table beyond the current subset: `mkdir`/`unlink`,
-  `fchdir`/`waitpid`, `brk`/`mmap`/`munmap`, `kill`/signals,
-  `gettimeofday`, `ioctl`; dynamic linking.
-- Filesystems beyond the in-memory ramfs: a writable persistent FS (QFS/FAT32),
-  AHCI, `/dev` nodes as files (ttyS0, kbd0, null, ...).
+- The rest of the ABI table beyond the current subset: `fchdir`/`waitpid`,
+  `brk`/`mmap`/`munmap`, `kill`/signals, `gettimeofday`, `ioctl`; dynamic
+  linking.
+- Filesystems beyond the ramfs and the single QFS1 `/disk` mount: multiple
+  mount points, subdirectories on disk, FAT32, AHCI, `/dev` nodes as files
+  (ttyS0, kbd0, null, ...).
 - More userland in `qiming-userland`: the shell running as pid 1 in ring 3
-  instead of the kernel shell, utilities over the file syscalls (`mkdir`,
-  `rm`, `cp`, `mv`), an editor and a package tool.
+  instead of the kernel shell, utilities (`cp`, `mv`, `ln`), an editor and a
+  package tool.
 - Kernel modules, Kconfig-style configuration, SMP, networking.
 
 ## Build
@@ -87,12 +88,17 @@ command ends with status 139 = SIGSEGV; the shell keeps running).
 `Makefile` builds `build/kernel.elf` / `kernel.bin` with freestanding C11 flags
 (`-mcmodel=kernel -mno-red-zone -mno-sse -mno-80387`, no stack protector),
 links at `0xFFFFFFFF80100000` (`kernel/linker.ld`), and `tools/mkimage.py`
-assembles the disk image. It also builds the embedded ring-3 programs
-(`build/user/init.elf`, `build/user/hello.elf`, `build/user/fault.elf`),
-builds the sibling `qiming-userland` checkout when present (`$(USERLAND_DIR)`,
-default `../qiming-userland`; `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`;
-`sh` supports `;` sequences, pipelines `a | b | c` up to four stages and
-`<`/`>`/`>>` redirections, plus quoting),
-packs the ramfs image with `tools/mkinitrd.py` and embeds the ELFs and the
-initrd in the kernel via `kernel/userprog.asm` (`initrd_start`/`initrd_end`).
-`scripts/test.py` boots the image headless in QEMU and drives the serial shell.
+assembles the boot disk image. `tools/mkfs.py` builds the QFS1 data disk
+(`build/data.img`); `make run` attaches it as the second IDE drive. It also
+builds the embedded ring-3 programs (`build/user/init.elf`,
+`build/user/hello.elf`, `build/user/fault.elf`), builds the sibling
+`qiming-userland` checkout when present (`$(USERLAND_DIR)`, default
+`../qiming-userland`; `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`,
+`/bin/rm`, `/bin/mkdir`; `sh` supports `;` sequences, pipelines `a | b | c`
+up to four stages and `<`/`>`/`>>` redirections, plus quoting), packs the
+ramfs image with `tools/mkinitrd.py` and embeds the ELFs and the initrd in the
+kernel via `kernel/userprog.asm` (`initrd_start`/`initrd_end`).
+`scripts/test.py` boots the images headless in QEMU and drives the serial
+shell; it copies `build/data.img` to a temporary file and attaches it as the
+second disk, then reboots a second session on the same copy to verify
+persistence.

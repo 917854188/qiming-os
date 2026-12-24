@@ -20,9 +20,15 @@
 #define VFS_TYPE_FILE 1
 #define VFS_TYPE_DIR  2
 
+/* Storage backend of a node: plain ramfs (heap) or the QFS1 disk filesystem
+ * mounted at /disk.  QFS nodes write through to the disk on every change. */
+#define VFS_BACKEND_RAM 0
+#define VFS_BACKEND_QFS 1
+
 struct vfs_node {
     char name[VFS_NAME_MAX];
     u8 type;
+    u8 backend;
     u32 size;
     u32 capacity;
     u8 *data;
@@ -71,5 +77,23 @@ int vfs_readdir(struct vfs_node *dir, u32 index, char *name, size_t name_len);
 
 u32 vfs_file_count(void);
 u64 vfs_bytes_total(void);
+
+/* Ensure the directory `path` exists (creating it and any missing intermediate
+ * components) and tag it with `backend`.  Used by filesystem backends to
+ * publish a mount point such as /disk.  Returns the directory node or NULL. */
+struct vfs_node *vfs_ensure_dir(const char *path, u8 backend);
+
+/* Add a regular file node `name` inside directory `dir`, copying `data`
+ * (a zero-length file may pass NULL).  Returns the node or NULL. */
+struct vfs_node *vfs_add_file(struct vfs_node *dir, const char *name,
+                              const u8 *data, u64 size, u8 backend);
+
+/* Create a directory (ramfs only; the QFS1 root is flat and returns -EROFS
+ * for an existing disk directory).  Returns 0 or -errno. */
+int vfs_mkdir_from(struct vfs_node *base, const char *path);
+
+/* Unlink a regular file (removing it from QFS1 too when it lives there).
+ * Returns 0, -ENOENT, -EISDIR or -EIO. */
+int vfs_unlink_from(struct vfs_node *base, const char *path);
 
 #endif /* QK_VFS_H */

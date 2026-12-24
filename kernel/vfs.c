@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "vfs.h"
 #include "kheap.h"
+#include "qfs.h"
 #include "string.h"
+#include <qiming/syscall.h>
 
 /*
  * VFS front-end + ramfs backend.
@@ -246,6 +248,8 @@ struct vfs_node *vfs_create_file_from(struct vfs_node *base, const char *path,
         if (n->type != VFS_TYPE_FILE)
             return NULL;
         if (truncate) {
+            if (n->backend == VFS_BACKEND_QFS && qfs_file_truncate(n->name) != 0)
+                return NULL;
             bytes_total -= n->size;
             n->size = 0;
         }
@@ -264,9 +268,16 @@ struct vfs_node *vfs_create_file_from(struct vfs_node *base, const char *path,
     if (!parent || !last[0] || strcmp(last, ".") == 0 || strcmp(last, "..") == 0)
         return NULL;
 
-    n = node_alloc(last, VFS_TYPE_FILE, parent);
-    if (!n)
+    bool disk = parent->backend == VFS_BACKEND_QFS;
+    if (disk && qfs_file_create(last) != 0)
         return NULL;
+    n = node_alloc(last, VFS_TYPE_FILE, parent);
+    if (!n) {
+        if (disk)
+            qfs_file_remove(last);
+        return NULL;
+    }
+    n->backend = parent->backend;
     dir_add(parent, n);
     file_count++;
     return n;
@@ -338,10 +349,16 @@ i64 vfs_write(struct vfs_node *node, u64 offset, const void *buf, u64 len)
         node->data = nd;
         node->capacity = (u32)newcap;
     }
-    memcpy(node->data + offset, buf, len);
     if (end > node->size) {
+        if (offset > node->size)
+            memset(node->data + node->size, 0, (size_t)(offset - node->size));
         bytes_total += end - node->size;
         node->size = (u32)end;
+    }
+    memcpy(node->data + offset, buf, len);
+    if (node->backend == VFS_BACKEND_QFS) {
+        if (qfs_file_store(node->name, node->data, node->size) != 0)
+            return -1;
     }
     return (i64)len;
 }
@@ -369,4 +386,128 @@ u32 vfs_file_count(void)
 u64 vfs_bytes_total(void)
 {
     return bytes_total;
+}
+
+struct vfs_node *vfs_ensure_dir(const char *path, u8 backend)
+{
+    if (!path || !*path)
+        return NULL;
+    char last[VFS_NAME_MAX];
+    struct vfs_node *parent = resolve_parent_from(NULL, path, last, true);
+    if (!parent || !last[0] || strcmp(last, ".") == 0 || strcmp(last, "..") == 0)
+        return NULL;
+    struct vfs_node *n = dir_find(parent, last);
+    if (n) {
+        if (n->type != VFS_TYPE_DIR)
+            return NULL;
+    } else {
+        n = node_alloc(last, VFS_TYPE_DIR, parent);
+        if (!n)
+            return NULL;
+        dir_add(parent, n);
+    }
+    n->backend = backend;
+    return n;
+}
+
+struct vfs_node *vfs_add_file(struct vfs_node *dir, const char *name,
+                              const u8 *data, u64 size, u8 backend)
+{
+    if (!dir || dir->type != VFS_TYPE_DIR || !name || !*name)
+        return NULL;
+    if (strlen(name) >= VFS_NAME_MAX || size > VFS_FILE_MAX)
+        return NULL;
+    if (file_count >= VFS_MAX_FILES || dir_find(dir, name))
+        return NULL;
+
+    struct vfs_node *n = node_alloc(name, VFS_TYPE_FILE, dir);
+    if (!n)
+        return NULL;
+    n->backend = backend;
+    if (size) {
+        n->data = (u8 *)kmalloc((size_t)size);
+        if (!n->data) {
+            kfree(n);
+            return NULL;
+        }
+        memcpy(n->data, data, (size_t)size);
+        n->size = (u32)size;
+        n->capacity = (u32)size;
+        bytes_total += size;
+    }
+    dir_add(dir, n);
+    file_count++;
+    return n;
+}
+
+int vfs_mkdir_from(struct vfs_node *base, const char *path)
+{
+    if (!path || !*path)
+        return -QK_EINVAL;
+    if (path[0] == '/')
+        base = NULL;
+    else if (!base)
+        base = &root;
+
+    char last[VFS_NAME_MAX];
+    struct vfs_node *parent = resolve_parent_from(base, path, last, false);
+    if (!parent)
+        return -QK_ENOENT;
+    if (!last[0] || strcmp(last, ".") == 0 || strcmp(last, "..") == 0)
+        return -QK_EEXIST;
+    if (parent->backend != VFS_BACKEND_RAM)
+        return -QK_EROFS;
+    if (dir_find(parent, last))
+        return -QK_EEXIST;
+
+    struct vfs_node *n = node_alloc(last, VFS_TYPE_DIR, parent);
+    if (!n)
+        return -QK_ENOMEM;
+    dir_add(parent, n);
+    return 0;
+}
+
+int vfs_unlink_from(struct vfs_node *base, const char *path)
+{
+    if (!path || !*path)
+        return -QK_EINVAL;
+    if (path[0] == '/')
+        base = NULL;
+    else if (!base)
+        base = &root;
+
+    char last[VFS_NAME_MAX];
+    struct vfs_node *parent = resolve_parent_from(base, path, last, false);
+    if (!parent)
+        return -QK_ENOENT;
+    if (!last[0] || strcmp(last, ".") == 0 || strcmp(last, "..") == 0)
+        return -QK_EINVAL;
+
+    struct vfs_node *n = dir_find(parent, last);
+    if (!n)
+        return -QK_ENOENT;
+    if (n->type == VFS_TYPE_DIR)
+        return -QK_EISDIR;
+    if (n->backend == VFS_BACKEND_QFS && qfs_file_remove(n->name) != 0)
+        return -QK_EIO;
+
+    struct vfs_node **pp = &parent->children;
+    while (*pp && *pp != n)
+        pp = &(*pp)->next;
+    if (*pp != n)
+        return -QK_ENOENT;
+    *pp = n->next;
+
+    if (bytes_total >= n->size)
+        bytes_total -= n->size;
+    if (file_count > 0)
+        file_count--;
+
+    /* Open descriptors may still point at the node: detach and orphan it
+     * instead of freeing it immediately (no descriptor reference counts yet). */
+    n->next = NULL;
+    n->parent = NULL;
+    n->name[0] = '\0';
+    n->type = VFS_TYPE_FILE;
+    return 0;
 }

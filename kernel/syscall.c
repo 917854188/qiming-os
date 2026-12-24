@@ -423,6 +423,30 @@ static i64 sys_chdir(u64 upath)
     return 0;
 }
 
+static i64 sys_mkdir(u64 upath)
+{
+    char path[VFS_PATH_MAX];
+    int r = copy_string_from_user(path, upath, sizeof(path));
+    if (r != 0)
+        return r;
+    struct vfs_node *cur = proc_cwd();
+    if (!cur)
+        cur = vfs_root();
+    return vfs_mkdir_from(cur, path);
+}
+
+static i64 sys_unlink(u64 upath)
+{
+    char path[VFS_PATH_MAX];
+    int r = copy_string_from_user(path, upath, sizeof(path));
+    if (r != 0)
+        return r;
+    struct vfs_node *cur = proc_cwd();
+    if (!cur)
+        cur = vfs_root();
+    return vfs_unlink_from(cur, path);
+}
+
 #define DIRENT64_HDR 19 /* d_ino(8) + d_off(8) + d_reclen(2) + d_type(1) */
 
 static i64 sys_getdents64(u64 fd, u64 ubuf, u64 count)
@@ -608,6 +632,12 @@ void syscall_dispatch(trap_frame_t *tf)
         break;
     case QK_SYS_chdir:
         ret = sys_chdir(a1);
+        break;
+    case QK_SYS_mkdir:
+        ret = sys_mkdir(a1);
+        break;
+    case QK_SYS_unlink:
+        ret = sys_unlink(a1);
         break;
     case QK_SYS_fork:
         ret = sys_fork(tf);

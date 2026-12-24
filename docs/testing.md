@@ -17,10 +17,10 @@ twice. The first session waits for the `qiming> ` prompt, drives the serial
 shell (`about`, `dmesg`, `mem`, `e820`, `uptime`, `sleep 100`, `echo`, an
 unknown command, `threads`, `demo`, `selftest`, `ls /`, `cat /etc/motd`,
 `lsblk`, `blkread ata0 64 1`, `runuser`, `runfault`, the userland `run`
-commands described below, `panic`), and checks the
-boot log (including the ramfs and block-layer boot lines), the high physmap,
-the log ring buffer, the ramfs files, the block devices and the selftest
-results. At boot the kernel starts `/sbin/init` from the ramfs as pid 1 and
+commands described below, the QFS data-disk scenarios, `panic`), and checks the
+boot log (including the ramfs, block-layer and QFS boot lines), the high
+physmap, the log ring buffer, the ramfs files, the block devices, the QFS data
+disk and the selftest results. At boot the kernel starts `/sbin/init` from the ramfs as pid 1 and
 waits for it before starting the shell: the suite checks nine boot-log lines
 from it (hello from ring 3, `getpid` = 1, a forked child exiting 42, `wait4`
 status 10752, a forked child that `execve`s `/bin/hello` with an argv,
@@ -47,17 +47,33 @@ and pipes/redirections in `sh` (`echo | cat` through a kernel pipe,
 `>` writing a ramfs file read back by `cat`, `>>` append plus `<` input
 redirection, a three-stage pipeline, and the last pipeline stage setting the
 shell exit status).
-The first session ends with
-the `panic` command (full register dump, CPU halted). The second session sends
+`scripts/test.py` copies `build/data.img` (the QFS1 image made by the
+`Makefile`) into a private temporary file and attaches it as the second IDE
+drive, so a test run never dirties the checkout. The suite checks that the
+boot log reports `qfs: mounted ata1 at /disk` and `ls /` lists `disk/`, then
+drives the ring-3 userland over the data disk: `sh -c "echo hello disk >
+/disk/note.txt"` creates a file through redirection and `cat /disk/note.txt`
+reads it back; `>>` append rewrites the file; overwriting a longer file with
+a shorter one truncates the old contents (`xy`, no leftover bytes); `cd
+/disk` plus a relative redirection creates `rel.txt`; `rm /disk/tmp.txt`
+removes a file via `unlink`; `rm /disk/note.txt` makes it disappear from
+`ls /disk`; `rm` on a missing file reports `ENOENT`; `mkdir` creates a
+directory in the ramfs (`ls /` shows it), `mkdir` on an existing path or
+directory reports `EEXIST`, and `rm` refuses to remove a directory
+(`EISDIR`). The first session then ends with `panic` (full register dump, CPU
+halted). The second session boots again on the **same** data image: `cat
+/disk/rel.txt` and `cat /disk/trunc.txt` must still return their content after
+the reboot, and `ls /disk` must show the surviving files while `note.txt` and
+`tmp.txt` stay removed — the persistence test. The second session also sends
 `fault` and checks the `#PF` diagnostic (vector, faulting RIP, `CR2=0`) and
 the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 97 checks (with userland; 74 without). Set `QEMU_MEM` to run another
+reports 115 checks (with userland; 74 without). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(96 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (95 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(114 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (113 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with
@@ -68,8 +84,12 @@ Requirements: `qemu-system-x86_64`, Python 3.8+, `make`, `gcc`, `ld`,
 user-space programs come from a sibling checkout of
 [qiming-userland](https://github.com/917854188/qiming-userland):
 `Makefile` builds `$(USERLAND_DIR)` (default `../qiming-userland`) and packs
-`/bin/sh`, `/bin/echo`, `/bin/cat` and `/bin/ls` into the initrd; without
-that checkout it silently builds the kernel with only the embedded programs.
+`/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm` and `/bin/mkdir`
+into the initrd (9 ramfs files); without that checkout it silently builds the
+kernel with only the embedded programs (3 ramfs files). The same `Makefile`
+builds `build/data.img` (QFS1, 64 entries × 64 KiB, 512 KiB data area) with
+`tools/mkfs.py`; `make run` attaches it as the second IDE disk so the shell
+starts with `/disk` mounted.
 
 ## Debugging boot problems
 

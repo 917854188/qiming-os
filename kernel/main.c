@@ -13,6 +13,7 @@
 #include "kheap.h"
 #include "vfs.h"
 #include "blk.h"
+#include "qfs.h"
 #include "pic.h"
 #include "pit.h"
 #include "keyboard.h"
@@ -79,6 +80,7 @@ void kernel_main(boot_info_t *bi)
     kprintf("[ ok ] vfs: ramfs mounted at / (%u files, %llu bytes)\n",
             vfs_file_count(), vfs_bytes_total());
     blk_init();
+    qfs_init();
 
     /* 5. Interrupt infrastructure. Interrupts stay disabled until the end. */
     idt_init();

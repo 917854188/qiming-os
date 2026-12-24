@@ -30,7 +30,7 @@ USER_LDFLAGS := -nostdlib -static -z max-page-size=0x1000 --build-id=none -T use
 # /bin/{sh,echo,cat,ls} in the initrd; without it the initrd only contains
 # the small programs built from this tree.
 USERLAND_DIR ?= ../qiming-userland
-USERLAND_PROGS := sh echo cat ls
+USERLAND_PROGS := sh echo cat ls rm mkdir
 ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)
 USERLAND_BINS := $(addprefix $(BUILD)/initrd/root/bin/,$(USERLAND_PROGS))
 else
@@ -48,10 +48,11 @@ all: image
 
 kernel: $(BUILD)/kernel.bin
 boot: $(BUILD)/stage1.bin $(BUILD)/stage2.bin
-image: $(BUILD)/qiming.img
+image: $(BUILD)/qiming.img $(BUILD)/data.img
 
 run: image
 	qemu-system-x86_64 -drive format=raw,file=$(BUILD)/qiming.img -m 256M \
+		-drive format=raw,file=$(BUILD)/data.img,index=1,if=ide \
 		-display none -serial stdio -monitor none -no-reboot
 
 test: image
@@ -120,3 +121,8 @@ $(BUILD)/stage2.bin: boot/stage2.asm
 
 $(BUILD)/qiming.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin tools/mkimage.py
 	$(PYTHON) tools/mkimage.py $@ $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin
+
+# QFS1 data disk: attached as the second IDE disk (ata1) and mounted at /disk.
+$(BUILD)/data.img: tools/mkfs.py
+	@mkdir -p $(BUILD)
+	$(PYTHON) tools/mkfs.py $@

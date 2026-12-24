@@ -62,10 +62,16 @@ full, `-EPIPE` without readers, EOF when all write ends close), pipe end
 reference counting across `fork`/`dup2`/`close`/exit, a boot pipe demo in
 `/sbin/init` (`fork` + `dup2` + `execve("/bin/echo")` read back by the
 parent), and `qiming-userland`'s `sh` now supports `|` pipelines (up to four
-stages) and `<`/`>`/`>>` redirections. The headless suite passes 97/97
-checks at 2 GiB, 96/96 at 1536M and 95/95 at 1024M. Not yet: signals
-(`kill`), `brk`/`mmap`, `mkdir`/`unlink` syscalls, and the kernel shell being
-replaced by `/bin/sh` running as pid 1 in ring 3.
+stages) and `<`/`>`/`>>` redirections. Slice 1.6 starts M3: a **QFS1**
+persistent filesystem on the second IDE disk (`build/data.img`, mounted at
+`/disk` at boot; writes survive a reboot), new `mkdir`/`unlink` syscalls, the
+`mkfs`/`mount` shell commands, `tools/mkfs.py`, VFS QFS-backed file nodes, and
+userland `rm`/`mkdir` (initrd is 9 files: `/sbin/init`, `/bin/hello`,
+`/etc/motd`, `/bin/{sh,echo,cat,ls,rm,mkdir}`). The headless suite passes
+115/115 checks at 2 GiB, 114/114 at 1536M and 113/113 at 1024M, including a
+two-session persistence test on the data disk. Not yet: signals (`kill`),
+`brk`/`mmap`, and the kernel shell being replaced by `/bin/sh` running as
+pid 1 in ring 3.
 
 - GDT with TSS, ring 3 code/data segments, syscall/sysret (or int 0x80 first),
   per-process address space (higher-half kernel, user range split), process
@@ -81,13 +87,15 @@ replaced by `/bin/sh` running as pid 1 in ring 3.
 ## M3 — Filesystems, block layer, drivers
 
 - Extend the M2 ramfs/VFS and block layer (ramdisk `ram0`, ATA PIO `ata0`):
-  QFS (simple read-write) and/or FAT32 for persistence, AHCI; `/dev` nodes as
+  QFS (simple read-write; **done, slice 1.6**: `build/data.img` on `ata1`,
+  `/disk`, persistence across reboot, `mkdir`/`unlink`, `rm`/`mkdir`) and/or
+  FAT32 for persistence, AHCI, mount points beyond `/disk`; `/dev` nodes as
   files (ttyS0, tty0, kbd0, mem, null).
 - Better input: ANSI escape parsing, job control signals (SIGINT), basic
   line discipline; VGA framebuffer mode option.
 - `qpm` package manager prototype implementing `docs/package-format.md`.
-- Exit criteria: read/write files on disk across reboot; install a `.qpk` from
-  local repo in QEMU; all tests green.
+- Exit criteria: read/write files on disk across reboot (QFS: done); install a
+  `.qpk` from local repo in QEMU; all tests green.
 
 ## M4 — Distribution readiness, v0.1.0
 

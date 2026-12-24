@@ -110,6 +110,23 @@ All notable user-visible changes are recorded here. The format follows
   the child), so the init demo consumes pids 2, 3 and 4. `qiming-userland`'s
   `sh` gained `|` pipelines (up to four stages), `<`/`>`/`>>` redirections,
   and keeps builtins in the shell process for simple commands.
+- Persistent QFS1 filesystem (M2 slice 1.6 / early M3): `kernel/qfs.c` + `qfs.h`
+  implement a small read-write filesystem on the second IDE disk (`ata1`,
+  `build/data.img`, 512 KiB data area). On disk: LBA 0 superblock (`QFS1`,
+  version 1, 512-byte blocks, table at LBA 1, data from LBA 9, 64 entries),
+  a 64-entry × 64-byte directory table on LBA 1–8, and files up to 64 KiB.
+  The VFS gained a `backend` field (`VFS_BACKEND_RAM`/`VFS_BACKEND_QFS`),
+  `vfs_ensure_dir()`, `vfs_add_file()`, `vfs_mkdir_from()` and
+  `vfs_unlink_from()`; `/disk` is created at boot and QFS files are loaded
+  into the VFS; writes truncate/rewrite the on-disk blocks with ATA PIO
+  `ata_write` + `FLUSH`. New syscalls `mkdir` (ramfs; `-EROFS` on QFS) and
+  `unlink` (ramfs or QFS; directories are refused with `-EISDIR`); new shell
+  commands `mkfs [DEV]` and `mount [DEV]`; `tools/mkfs.py` builds the data
+  image and the top-level `Makefile` depends on it and attaches it to
+  `make run` as the second IDE drive. New `qiming-userland` programs `rm` and
+  `mkdir` (using `unlink`/`mkdir`), packed as `/bin/rm` and `/bin/mkdir`.
+  Files under `/disk` survive a reboot; the test suite checks it with a
+  second QEMU session on the same data image.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -118,18 +135,22 @@ All notable user-visible changes are recorded here. The format follows
   ring 3 (children reaped with `wait4`; pids shifted to 5/6/7/8 and 9/10/11/12
   because init now forks three children), the ramfs (`ls /`, `cat /etc/motd`),
   the block layer (`lsblk`, `blkread ata0 64 1`), the fault-isolation demo
-  (`runfault` -> status 139, shell alive) and — when the userland is packed —
-  the `run`/`sh` scenarios described above plus pipe/redirection scenarios
-  (`echo | cat`, `echo > file` + `cat`, `>>` append and `<` input redirection,
-  a three-stage pipeline, last-stage exit status); defaults to `-m 2048M`
-  (97 checks; `QEMU_MEM=1536M` gives 96, `QEMU_MEM=1024M` gives 95), and CI
-  runs the 2048M and 1536M matrices.
+  (`runfault` -> status 139, shell alive), the QFS data disk (`ls /disk`,
+  `run /bin/sh -c` writes/reads/`ls`/`mkdir`/`rm` under `/disk`, `mkfs` on a
+  fresh `ata2` device, and persistence across a reboot — the second QEMU
+  session reads back the file written in the first) and — when the userland
+  is packed — the `run`/`sh` scenarios described above plus pipe/redirection
+  scenarios (`echo | cat`, `echo > file` + `cat`, `>>` append and `<` input
+  redirection, a three-stage pipeline, last-stage exit status); defaults to
+  `-m 2048M` (115 checks; `QEMU_MEM=1536M` gives 114, `QEMU_MEM=1024M` gives
+  113), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/etc/motd` plus `/bin/sh`,
-  `/bin/echo`, `/bin/cat`, `/bin/ls` when `qiming-userland` is present
-  (7 files; the boot log reports `ramfs mounted at / (7 files, ...)`, or 3
-  without the userland checkout).
+  `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir` when
+  `qiming-userland` is present (9 files; the boot log reports
+  `ramfs mounted at / (9 files, ...)`, or 3 without the userland checkout).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
-  image builder, `scripts/test.py` headless QEMU test suite,
+  image builder, `tools/mkfs.py` QFS1 data disk image builder,
+  `scripts/test.py` headless QEMU test suite,
   `scripts/screenshot.sh` headless VGA capture, `scripts/ppm2png.py`,
   `tools/setup-server.sh`, `tools/add-spdx.sh`, `kernel/userprog.asm` embeds
   the user ELFs and the initrd.
@@ -183,6 +204,18 @@ All notable user-visible changes are recorded here. The format follows
   the ramfs allocated its nodes; it now sizes the near-full allocation from
   `kheap_largest_free()`. The block self-test passed a 16-byte buffer to a
   512-byte sector read (`u8 hdr[16]`) — fixed to `BLK_SECTOR_SIZE`.
+- `qfs_init()` read the 512-byte superblock into a 4-byte stack buffer
+  (`u8 sb[4]`), smashing its own return address and triple-faulting the kernel
+  right after the `qfs: mounted ...` line (QEMU `v=0e IP=0`); the buffer is now
+  `QFS_BLOCK_SIZE` bytes.
+- `fs_load()` allocated only `entry->size` bytes for file data but read whole
+  512-byte sectors into it (`blk_read` transfers complete sectors), corrupting
+  the next heap block header ("kheap corruption: bad magic") on the second
+  boot; the data buffer is now `blocks * QFS_BLOCK_SIZE` bytes (the VFS keeps
+  only the file's `size` bytes).
+- `scripts/test.py`: two truncation checks compared against literal
+  backslash-`r`-backslash-`n` instead of CRLF; the ramfs boot check now
+  accepts 3, 7 or 9 files so the QFS boot checks run in every configuration.
 
 ### Notes
 

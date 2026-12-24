@@ -16,6 +16,7 @@
 #include "panic.h"
 #include "vfs.h"
 #include "blk.h"
+#include "qfs.h"
 
 #define LINE_MAX 128
 
@@ -60,6 +61,8 @@ static void cmd_help(void)
     kprintf("  cat PATH   print a ramfs file\n");
     kprintf("  lsblk      list block devices\n");
     kprintf("  blkread DEV LBA [COUNT]  hex-dump sectors of a block device\n");
+    kprintf("  mkfs DEV   format a block device as QFS1 (persistent filesystem)\n");
+    kprintf("  mount [DEV]  mount a QFS1 disk at /disk (auto-mounted at boot)\n");
     kprintf("  run PATH [ARGS...]  run a program from the ramfs in ring 3\n");
     kprintf("  runuser    run /sbin/init from the ramfs in ring 3\n");
     kprintf("  runfault   run a ring-3 program that faults; only that process dies\n");
@@ -314,6 +317,61 @@ static void cmd_blkread(char *arg)
 
 /* Run a program stored in the ramfs: `run PATH [ARGS...]`. A bare name is
  * looked up in /bin. Double quotes group words that contain spaces. */
+static void cmd_mkfs(char *arg)
+{
+    char *p = arg;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    char *devname = p;
+    while (*p && *p != ' ' && *p != '\t')
+        p++;
+    if (*p)
+        *p = '\0';
+    if (!*devname) {
+        kprintf("usage: mkfs DEV\n");
+        return;
+    }
+    struct blockdev *d = blk_find(devname);
+    if (!d) {
+        kprintf("mkfs: no such device: %s\n", devname);
+        return;
+    }
+    if (qfs_mkfs(d) != 0) {
+        kprintf("mkfs: cannot format %s (device too small or I/O error)\n", devname);
+        return;
+    }
+    kprintf("mkfs: %s formatted as QFS1 (%llu blocks, %llu KiB data area)\n",
+            devname, d->sector_count,
+            (d->sector_count > QFS_DATA_LBA) ? (d->sector_count - QFS_DATA_LBA) / 2 : 0);
+}
+
+static void cmd_mount(char *arg)
+{
+    char *p = arg;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    char *devname = p;
+    while (*p && *p != ' ' && *p != '\t')
+        p++;
+    if (*p)
+        *p = '\0';
+    if (qfs_mounted()) {
+        kprintf("mount: already mounted (%s at /disk)\n", qfs_dev_name());
+        return;
+    }
+    if (*devname) {
+        struct blockdev *d = blk_find(devname);
+        if (!d) {
+            kprintf("mount: no such device: %s\n", devname);
+            return;
+        }
+        if (!qfs_mount_dev(d))
+            kprintf("mount: %s: not a valid QFS1 filesystem\n", devname);
+        return;
+    }
+    qfs_init();
+}
+
 static void cmd_run(char *arg)
 {
     char store[LINE_MAX];
@@ -485,6 +543,10 @@ static void shell_exec(char *cmdline)
         cmd_lsblk();
     } else if (strcmp(cmd, "blkread") == 0) {
         cmd_blkread(arg);
+    } else if (strcmp(cmd, "mkfs") == 0) {
+        cmd_mkfs(arg);
+    } else if (strcmp(cmd, "mount") == 0) {
+        cmd_mount(arg);
     } else if (strcmp(cmd, "run") == 0) {
         cmd_run(arg);
     } else if (strcmp(cmd, "runuser") == 0) {

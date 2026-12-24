@@ -77,8 +77,8 @@ pipe descriptors) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 18 | `pipe` | `pipe(fds)` | **implemented**: creates a pipe with a 4 KiB buffer and returns two descriptors through the `int fds[2]` user array: `fds[0]` is the read end, `fds[1]` the write end (both read/write capable on the underlying description, but only the respective operation is valid); `-EMFILE` if the process has fewer than two free fds, `-EFAULT` if `fds` cannot be written, `-ENOMEM` if the pipe table is full; pipe data is a kernel buffer shared by all duplicated/inherited descriptors, so `fork` children inherit the pipe ends and closing the last write end makes readers see EOF |
 | 19 | `getcwd` | `getcwd(buf, size)` | **implemented**: writes the absolute path of the current directory (without a trailing `/`, root is `/`) plus a NUL terminator to `buf`; returns the length of the path excluding NUL; `-ERANGE` if `size` is too small (or 0), `-EFAULT` on a bad buffer |
 | 20 | `chdir` | `chdir(path)` | **implemented**: changes the process's current directory (path relative to the current directory, `/` absolute); the directory is pinned by the VFS node, so removing it is not required; `-ENOENT`, `-ENOTDIR` if not a directory, `-EACCES` if not searchable (not enforced yet), `-EFAULT` on a bad path |
-| 21 | `mkdir` | `mkdir(path, mode)` | |
-| 22 | `unlink` | `unlink(path)` | |
+| 21 | `mkdir` | `mkdir(path, mode)` | **implemented**: creates a directory in the ramfs (`mode` is ignored, directories are implicit in the VFS paths); a relative path resolves against the current directory; `-EEXIST` if the path already exists, `-EINVAL` if the parent is not a directory, `-ENOENT` if the parent is missing, `-EROFS` when the parent is on the QFS disk (only files can be created there), `-ENOSPC`/`-ENOMEM` if the ramfs cannot hold it, `-ENAMETOOLONG`, `-EFAULT` on a bad path |
+| 22 | `unlink` | `unlink(path)` | **implemented**: removes a file from the ramfs or the QFS disk (`mkdir` does not create QFS directories; QFS entries are files only); the file's storage is freed immediately (`unlink` on a QFS file clears the entry, returns the data blocks to the free map and updates the on-disk table), but a descriptor already open on the file keeps working on the detached node until it is closed; directories are refused with `-EISDIR`; `-ENOENT` if missing, `-EFAULT`/`-ENAMETOOLONG` on path errors, `-EIO` if the disk write fails |
 | 23 | `gettimeofday` | `gettimeofday(tv, tz)` | `tz` unused, may be NULL |
 | 24 | `nanosleep` | `nanosleep(req, rem)` | **implemented**: `req` is `struct qk_timespec` (nanoseconds rounded up to the 10 ms kernel tick); negative fields or `tv_nsec >= 1e9` return `-EINVAL`; `rem` is ignored; sleeping happens with interrupts enabled |
 | 25 | `sched_yield` | `sched_yield()` | **implemented**: yields the current process's time slice |
@@ -103,15 +103,22 @@ number and must be documented here in the same PR.
   current userland writes through `write(1/2, ...)` and reads lines through
   `read(0, ...)`, which the kernel serves from the console without an open fd.
 - Paths are absolute (`/...`) or relative to the current directory; `.` and
-  `..` components are supported; there are no symlinks, mount points, device
-  nodes or file permissions (the ramfs is a single flat tree mounted at `/`).
-  Path strings are limited to `VFS_PATH_MAX = 128` bytes, single path
-  components to `VFS_NAME_MAX = 32` bytes; longer paths return
-  `-ENAMETOOLONG`.
-- The only filesystem today is the ramfs built from the embedded initrd plus
-  files created at runtime (`open(O_CREAT)`, `mkdir` in the kernel shell,
+  `..` components are supported; there are no symlinks, device nodes, mount
+  points beyond `/disk` or file permissions. Path strings are limited to
+  `VFS_PATH_MAX = 128` bytes, single path components to `VFS_NAME_MAX = 32`
+  bytes; longer paths return `-ENAMETOOLONG`.
+- There are two filesystems. The **ramfs** is built from the embedded initrd
+  plus files/directories created at runtime (`open(O_CREAT)`, `mkdir`,
   `selftest`); limits: 64 files, 64 KiB per file, `-ENOSPC` when either limit
-  is reached. Everything is lost on reboot.
+  is reached, and everything in it is lost on reboot. The **QFS1 disk**
+  (`ata1`, `build/data.img`) is mounted at `/disk`; its files live on the disk
+  and survive a reboot, and the kernel shell's `mkfs [DEV]` and `mount [DEV]`
+  re-format and remount it. QFS directories do not exist (every QFS entry is a
+  file in the flat `/disk` directory); creating a directory below `/disk`
+  returns `-EROFS`. QFS limits: 64 files, 64 KiB per file, 512 KiB data area
+  in the default image (`-ENOSPC` when full). The kernel shell's `ls /disk`,
+  `cat /disk/FILE` and the userland `sh`/`ls`/`cat`/`rm`/`mkdir` work on both
+  filesystems through the same VFS.
 
 ## Program image and memory layout
 
@@ -138,18 +145,19 @@ number and must be documented here in the same PR.
   the default action kills only the offending process and the kernel records
   wait status `128 + signal` (e.g. 139 = 128 + SIGSEGV); the shell keeps
   running. Kernel-mode faults are still a kernel panic.
-- Programs are started from paths in the ramfs mounted at `/` (see
-  `docs/architecture.md`): at boot the kernel starts `/sbin/init` as pid 1
-  (`proc_spawn_init`), waits for it, and then starts the shell; `execve` loads
-  images such as `/bin/sh` by the same loader; the kernel shell's `run PATH
-  [ARGS...]` command starts an ELF with an `argv` and waits for it. A path
-  without a leading `/` in `execve` is resolved against the current directory.
+- Programs are started from paths in the VFS (the ramfs at `/` and the QFS1
+  disk at `/disk`; see `docs/architecture.md`): at boot the kernel starts
+  `/sbin/init` as pid 1 (`proc_spawn_init`), waits for it, and then starts the
+  shell; `execve` loads images such as `/bin/sh` by the same loader; the kernel
+  shell's `run PATH [ARGS...]` command starts an ELF with an `argv` and waits
+  for it. A path without a leading `/` in `execve` is resolved against the
+  current directory.
 - The embedded kernel programs (`user/init.c` → `/sbin/init`, `user/hello.c` →
   `/bin/hello`, `user/fault.c` crash demo) are linked with `user/user.ld` and
   embedded in the kernel image by `kernel/userprog.asm`; `make` produces
   `build/user/init.elf`, `build/user/hello.elf` and `build/user/fault.elf`.
-  The full userland — `sh`, `echo`, `cat`, `ls` and a tiny freestanding C
-  library — lives in the separate repository
+  The full userland — `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir` and a tiny
+  freestanding C library — lives in the separate repository
   [qiming-userland](https://github.com/917854188/qiming-userland) and is
   packed into the initrd by `make USERLAND_DIR=../qiming-userland` (the
   default `USERLAND_DIR`); `make` skips it and uses only the embedded

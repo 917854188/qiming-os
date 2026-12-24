@@ -10,13 +10,16 @@ Exit code 0 iff every check passes.
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMAGE = os.path.join(ROOT, "build", "qiming.img")
+DATA_IMAGE = os.path.join(ROOT, "build", "data.img")
 PROMPT = "qiming> "
 BOOT_TIMEOUT = 25.0
 
@@ -25,10 +28,15 @@ QEMU_MEM = os.environ.get("QEMU_MEM", "2048M")
 
 
 class Session:
-    def __init__(self, mem=None):
+    def __init__(self, mem=None, disk=None):
         cmd = [
             QEMU,
             "-drive", "format=raw,file=" + IMAGE,
+        ]
+        if disk:
+            # Second IDE disk (ata1) carrying a QFS1 filesystem.
+            cmd += ["-drive", "format=raw,file=" + disk + ",index=1,if=ide"]
+        cmd += [
             "-m", mem or QEMU_MEM,
             "-display", "none",
             "-serial", "stdio",
@@ -126,6 +134,14 @@ def main():
     keep = "--keep" in sys.argv
     if not os.path.exists(IMAGE):
         sys.exit("missing image: run `make` first")
+    if not os.path.exists(DATA_IMAGE):
+        sys.exit("missing data disk image: run `make` first")
+    # Work on a private copy of the QFS1 data disk: the test creates and
+    # removes files, and both QEMU boots in this run share the copy so that
+    # persistence across a reboot can be checked without touching build/.
+    fd, data_disk = tempfile.mkstemp(prefix="qiming-data-", suffix=".img")
+    os.close(fd)
+    shutil.copyfile(DATA_IMAGE, data_disk)
 
     checks = []
 
@@ -134,7 +150,7 @@ def main():
         status = "PASS" if ok else "FAIL"
         print("[%s] %s%s" % (status, name, (" -- " + detail) if detail and not ok else ""))
 
-    s = Session()
+    s = Session(disk=data_disk)
     try:
         boot_end = s.wait_prompt(BOOT_TIMEOUT)
         boot = s.snapshot()[:boot_end].decode(errors="replace")
@@ -151,11 +167,14 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(7 files" in boot or "(3 files" in boot), boot)
-        has_userland = "(7 files" in boot
+              and ("(9 files" in boot or "(7 files" in boot
+                   or "(3 files" in boot), boot)
+        has_userland = "(9 files" in boot or "(7 files" in boot
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
               and "ata0 (" in boot, boot)
+        check("qfs: QFS1 disk mounted at /disk from the second IDE disk",
+              "[ ok ] qfs: mounted ata1 at /disk" in boot, boot)
         check("interrupts / scheduler initialised", "[ ok ] scheduler" in boot)
         check("paging: physmap extended beyond boot window",
               "physmap covers" in boot and "high at 0x" in boot, boot)
@@ -215,7 +234,8 @@ def main():
         check("echo: argument echoed", "hello world" in out, out)
 
         out = s.command("ls /")
-        check("ls: root lists sbin and etc", "sbin/" in out and "etc/" in out, out)
+        check("ls: root lists sbin, etc and the persistent disk",
+              "sbin/" in out and "etc/" in out and "disk/" in out, out)
 
         out = s.command("cat /etc/motd")
         check("cat: motd read from the ramfs", "hello from the ramfs" in out, out)
@@ -490,6 +510,84 @@ def main():
             check("sh: last pipeline stage sets the shell exit status",
                   "cat: /nope: no such file or directory" in out
                   and "run: pid 46 exited with status 1" in out, out)
+
+            # Persistent QFS1 filesystem on the second IDE disk, mounted at
+            # /disk. Pid accounting: the last pipeline used pids 46..48, so
+            # this section starts at pid 49; every builtin with a redirection
+            # and every external program takes one more pid.
+            out = s.command('run /bin/sh -c "echo hello disk > /disk/note.txt"',
+                            timeout=15.0)
+            check("disk: redirection creates a file on the QFS1 disk",
+                  "/disk/note.txt" in out
+                  and "run: pid 49 exited with status 0" in out, out)
+
+            out = s.command("run /bin/cat /disk/note.txt", timeout=15.0)
+            check("disk: /bin/cat reads back the QFS1 file",
+                  "hello disk" in out
+                  and "run: pid 51 exited with status 0" in out, out)
+
+            out = s.command(
+                'run /bin/sh -c "echo second >> /disk/note.txt; cat /disk/note.txt"',
+                timeout=15.0)
+            check("disk: append redirection rewrites the QFS1 file",
+                  "hello disk" in out and "second" in out
+                  and "run: pid 52 exited with status 0" in out, out)
+
+            out = s.command(
+                'run /bin/sh -c "echo abcdef > /disk/trunc.txt; '
+                'echo xy > /disk/trunc.txt; cat /disk/trunc.txt"',
+                timeout=15.0)
+            check("disk: overwriting a QFS1 file truncates the old contents",
+                  "xy\r\n" in out and "def\r\n" not in out
+                  and "run: pid 55 exited with status 0" in out, out)
+
+            s.command('run /bin/sh -c "cd /disk; echo relative > rel.txt"',
+                      timeout=15.0)
+            out = s.command("run /bin/cat /disk/rel.txt", timeout=15.0)
+            check("disk: sh cd into /disk and relative redirection create files",
+                  "relative" in out
+                  and "run: pid 61 exited with status 0" in out, out)
+
+            s.command('run /bin/sh -c "echo temp > /disk/tmp.txt"', timeout=15.0)
+            out = s.command("run /bin/rm /disk/tmp.txt", timeout=15.0)
+            check("disk: /bin/rm removes a QFS1 file via unlink",
+                  "run: pid 64 exited with status 0" in out, out)
+            out = s.command("run /bin/ls /disk", timeout=15.0)
+            check("disk: /bin/ls /disk lists the surviving files",
+                  "note.txt" in out and "rel.txt" in out and "trunc.txt" in out
+                  and "tmp.txt" not in out
+                  and "run: pid 65 exited with status 0" in out, out)
+
+            s.command("run /bin/rm /disk/note.txt", timeout=15.0)
+            out = s.command("run /bin/ls /disk", timeout=15.0)
+            check("disk: the removed file disappears from /bin/ls",
+                  "note.txt" not in out and "rel.txt" in out
+                  and "run: pid 67 exited with status 0" in out, out)
+
+            out = s.command("run /bin/mkdir /work", timeout=15.0)
+            check("disk: /bin/mkdir creates a directory in the ramfs",
+                  "run: pid 68 exited with status 0" in out, out)
+            out = s.command("run /bin/ls /", timeout=15.0)
+            check("disk: the new directory shows up in ls /",
+                  "work/" in out
+                  and "run: pid 69 exited with status 0" in out, out)
+
+            out = s.command("run /bin/rm /sbin", timeout=15.0)
+            check("disk: rm refuses to remove a directory",
+                  "rm: /sbin: is a directory" in out
+                  and "run: pid 70 exited with status 1" in out, out)
+            out = s.command("run /bin/rm /nope", timeout=15.0)
+            check("disk: rm on a missing file fails with ENOENT",
+                  "rm: /nope: no such file or directory" in out
+                  and "run: pid 71 exited with status 1" in out, out)
+            out = s.command("run /bin/mkdir /etc", timeout=15.0)
+            check("disk: mkdir on an existing path fails with EEXIST",
+                  "mkdir: /etc: file exists" in out
+                  and "run: pid 72 exited with status 1" in out, out)
+            out = s.command("run /bin/mkdir /work", timeout=15.0)
+            check("disk: mkdir on an existing directory fails with EEXIST",
+                  "mkdir: /work: file exists" in out
+                  and "run: pid 73 exited with status 1" in out, out)
         else:
             print("---- qiming-userland programs not in the initrd; skipping ----")
 
@@ -519,9 +617,26 @@ def main():
 
     # Second QEMU boot: a deliberate page fault must be reported precisely
     # (vector name, faulting RIP, CR2, and the full register dump).
-    s2 = Session()
+    s2 = Session(disk=data_disk)
     try:
         s2.cursor = s2.wait_prompt(BOOT_TIMEOUT) + len(PROMPT.encode())
+        # The files written during the first boot must survive the reboot:
+        # they live on the QFS1 disk, not in the ramfs. Pid accounting for
+        # this boot: /sbin/init is 1, its children are 2, 3 and 4, so `run`
+        # starts at pid 5.
+        out = s2.command("run /bin/cat /disk/rel.txt", timeout=15.0)
+        check("disk: files persist across a reboot (cat after restart)",
+              "relative" in out
+              and "run: pid 5 exited with status 0" in out, out)
+        out = s2.command("run /bin/cat /disk/trunc.txt", timeout=15.0)
+        check("disk: truncated file content persists across a reboot",
+              "xy\r\n" in out and "def\r\n" not in out
+              and "run: pid 6 exited with status 0" in out, out)
+        out = s2.command("run /bin/ls /disk", timeout=15.0)
+        check("disk: removed files stay removed after a reboot",
+              "rel.txt" in out and "trunc.txt" in out
+              and "note.txt" not in out and "tmp.txt" not in out
+              and "run: pid 7 exited with status 0" in out, out)
         start = s2.cursor
         s2.send("fault")
         try:
@@ -546,6 +661,12 @@ def main():
     finally:
         if not keep:
             s2.close()
+
+    if not keep:
+        try:
+            os.unlink(data_disk)
+        except OSError:
+            pass
 
     failed = [c for c in checks if not c[1]]
     print()

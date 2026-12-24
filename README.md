@@ -17,11 +17,13 @@ kernel and its distributions follow.
   (`read`, `write`, `open`, `close`, `stat`, `fstat`, `lseek`, `openat`,
   `getcwd`, `chdir`, `getdents64`), pipes and descriptor redirection
   (`pipe`, `dup2`, `-EPIPE`, pipe ends inherited across `fork`/`execve`, a
-  pipe demo in `/sbin/init`), a first block layer (ramdisk `ram0`,
-  ATA PIO `ata0`) and userland programs from the separate
+  pipe demo in `/sbin/init`), a block layer (ramdisk `ram0`, ATA PIO `ata0`
+  and `ata1`), a persistent **QFS1** filesystem on the second IDE disk
+  (`build/data.img`, mounted at `/disk` — files survive a reboot) with the
+  `mkdir`/`unlink` syscalls, and userland programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
-  packed into the initrd as `/bin/*`) work today
+  `rm`, `mkdir`, packed into the initrd as `/bin/*`) work today
   (v0.1 not released yet)
 
 ## Repository layout
@@ -30,13 +32,14 @@ kernel and its distributions follow.
 boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
-            ramfs/VFS, block layer (ramdisk, ATA PIO), SYSCALL entry, self-tests
+            ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO),
+            SYSCALL entry, self-tests
 user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
             hello.c (/bin/hello, loaded by execve), fault.c (crash demo) with
             their linker script
 include/uapi/qiming/  public user/kernel ABI headers
 tools/      mkimage.py (disk image builder), mkinitrd.py (ramfs builder),
-            setup-server.sh (dev box setup)
+            mkfs.py (QFS1 data disk image), setup-server.sh (dev box setup)
 scripts/    test.py (headless QEMU test suite), screenshot.sh (headless VGA
             capture), ppm2png.py (screenshot convert)
 docs/       architecture, boot protocol, syscall ABI, release and distro model
@@ -48,10 +51,15 @@ Development happens on a Linux machine (Debian/Ubuntu recommended). Run
 `tools/setup-server.sh` once to install the toolchain, then:
 
 ```sh
-make            # build build/qiming.img (bootable raw disk image)
-make run        # boot it in QEMU (serial output on the terminal)
+make            # build build/qiming.img and build/data.img (QFS1 data disk)
+make run        # boot it in QEMU with both disks (serial output on the terminal)
 make test       # run the headless QEMU self-test suite
 ```
+
+`build/data.img` is a 512 KiB QFS1 filesystem attached as the second IDE disk
+(`ata1`) and mounted at `/disk` at boot. The kernel shell's `mkfs [DEV]` and
+`mount [DEV]` commands format/remount it; userland `rm`/`mkdir` and the file
+syscalls operate on it through the VFS.
 
 Documentation:
 
@@ -70,12 +78,13 @@ Documentation:
 The System V ABI used by the kernel is specified in
 [docs/syscall-abi.md](docs/syscall-abi.md); the shared headers live under
 [include/uapi/qiming/](include/uapi/qiming/). The userland utilities —
-`sh`, `echo`, `cat`, `ls` on a small freestanding C library — are developed in
-the separate repository
+`sh`, `echo`, `cat`, `ls`, `rm`, `mkdir` on a small freestanding C library —
+are developed in the separate repository
 [qiming-userland](https://github.com/917854188/qiming-userland). Clone it
 next to the kernel tree (`../qiming-userland`, or point `USERLAND_DIR` at it)
-and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat` and `/bin/ls` into the
-initrd; the shell command `run /bin/sh` then starts the ring-3 shell. The
+and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm` and
+`/bin/mkdir` into the initrd; the shell command `run /bin/sh` then starts the
+ring-3 shell. The
 kernel still runs its own serial shell for debugging and tests.
 
 ## Contributing
