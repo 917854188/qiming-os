@@ -1,0 +1,328 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#include "vfs.h"
+#include "kheap.h"
+#include "string.h"
+
+/*
+ * VFS front-end + ramfs backend.
+ *
+ * Initrd archive format (all integers little-endian), produced by
+ * tools/mkinitrd.py:
+ *
+ *   header: "QIR1" (4 bytes), u32 version (= 1), u32 entry_count
+ *   entry : u32 name_len, u32 data_len, name (no leading '/'), data
+ *
+ * Directories are implicit in the entry names (e.g. "sbin/init").
+ */
+
+#define INITRD_MAGIC 0x31524951u /* "QIR1" in memory (little-endian) */
+#define VFS_MAX_FILES 64
+#define VFS_FILE_MAX  (64 * 1024)
+
+extern const u8 initrd_start[];
+extern const u8 initrd_end[];
+
+static struct vfs_node root;
+static u32 file_count;
+static u64 bytes_total;
+
+static u32 rd32(const u8 *p)
+{
+    return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+}
+
+static struct vfs_node *node_alloc(const char *name, u8 type, struct vfs_node *parent)
+{
+    struct vfs_node *n = (struct vfs_node *)kzalloc(sizeof(*n));
+    if (!n)
+        return NULL;
+    strncpy(n->name, name, VFS_NAME_MAX - 1);
+    n->name[VFS_NAME_MAX - 1] = '\0';
+    n->type = type;
+    n->parent = parent;
+    return n;
+}
+
+static void dir_add(struct vfs_node *dir, struct vfs_node *child)
+{
+    child->next = NULL;
+    if (!dir->children) {
+        dir->children = child;
+        return;
+    }
+    struct vfs_node *c = dir->children;
+    while (c->next)
+        c = c->next;
+    c->next = child;
+}
+
+static struct vfs_node *dir_find(struct vfs_node *dir, const char *name)
+{
+    for (struct vfs_node *c = dir->children; c; c = c->next) {
+        if (strcmp(c->name, name) == 0)
+            return c;
+    }
+    return NULL;
+}
+
+static struct vfs_node *dir_mkdir(struct vfs_node *dir, const char *name)
+{
+    struct vfs_node *n = dir_find(dir, name);
+    if (n)
+        return n->type == VFS_TYPE_DIR ? n : NULL;
+    n = node_alloc(name, VFS_TYPE_DIR, dir);
+    if (!n)
+        return NULL;
+    dir_add(dir, n);
+    return n;
+}
+
+/*
+ * Resolve all components of `path` except the last one and return the parent
+ * directory; the last component is copied to `last`. When `create` is true,
+ * missing intermediate directories are created (used while unpacking the
+ * initrd). Returns NULL if the path is invalid or a component is not a dir.
+ */
+static struct vfs_node *resolve_parent(const char *path, char *last, bool create)
+{
+    struct vfs_node *cur = &root;
+    const char *p = path;
+
+    last[0] = '\0';
+    while (*p == '/')
+        p++;
+    if (!*p) {
+        strcpy(last, ".");
+        return &root;
+    }
+
+    for (;;) {
+        char comp[VFS_NAME_MAX];
+        size_t len = 0;
+        while (*p && *p != '/') {
+            if (len + 1 >= sizeof(comp))
+                return NULL;
+            comp[len++] = *p++;
+        }
+        comp[len] = '\0';
+        while (*p == '/')
+            p++;
+        if (!*p) {
+            strcpy(last, comp);
+            return cur;
+        }
+        if (strcmp(comp, ".") == 0)
+            continue;
+        if (strcmp(comp, "..") == 0) {
+            if (cur->parent)
+                cur = cur->parent;
+            continue;
+        }
+        struct vfs_node *next = dir_find(cur, comp);
+        if (!next && create)
+            next = dir_mkdir(cur, comp);
+        if (!next || next->type != VFS_TYPE_DIR)
+            return NULL;
+        cur = next;
+    }
+}
+
+bool vfs_init(void)
+{
+    memset(&root, 0, sizeof(root));
+    root.type = VFS_TYPE_DIR;
+    file_count = 0;
+    bytes_total = 0;
+
+    const u8 *p = initrd_start;
+    u64 len = (u64)(initrd_end - initrd_start);
+    if (len < 12 || rd32(p) != INITRD_MAGIC || rd32(p + 4) != 1)
+        return false;
+
+    u32 count = rd32(p + 8);
+    u64 off = 12;
+    for (u32 i = 0; i < count; i++) {
+        if (off + 8 > len)
+            return false;
+        u32 nl = rd32(p + off);
+        u32 sz = rd32(p + off + 4);
+        off += 8;
+        if (nl == 0 || nl >= VFS_PATH_MAX || off + nl > len || sz > len - off - nl)
+            return false;
+
+        char path[VFS_PATH_MAX];
+        memcpy(path, p + off, nl);
+        path[nl] = '\0';
+        off += nl;
+
+        char last[VFS_NAME_MAX];
+        struct vfs_node *parent = resolve_parent(path, last, true);
+        if (!parent || !last[0] || strcmp(last, ".") == 0 || strcmp(last, "..") == 0)
+            return false;
+
+        struct vfs_node *n = dir_find(parent, last);
+        if (!n) {
+            if (file_count >= VFS_MAX_FILES)
+                return false;
+            n = node_alloc(last, VFS_TYPE_FILE, parent);
+            if (!n)
+                return false;
+            dir_add(parent, n);
+            file_count++;
+        }
+        if (n->type != VFS_TYPE_FILE || sz > VFS_FILE_MAX)
+            return false;
+        if (n->data) {
+            kfree(n->data);
+            bytes_total -= n->size;
+        }
+        n->data = NULL;
+        n->size = 0;
+        n->capacity = 0;
+        if (sz) {
+            n->data = (u8 *)kmalloc(sz);
+            if (!n->data)
+                return false;
+            memcpy(n->data, p + off, sz);
+            n->size = sz;
+            n->capacity = sz;
+            bytes_total += sz;
+        }
+        off += sz;
+    }
+    return true;
+}
+
+struct vfs_node *vfs_lookup(const char *path)
+{
+    if (!path || !*path)
+        return NULL;
+    while (*path == '/')
+        path++;
+    if (!*path)
+        return &root;
+
+    char last[VFS_NAME_MAX];
+    struct vfs_node *parent = resolve_parent(path, last, false);
+    if (!parent)
+        return NULL;
+    if (strcmp(last, ".") == 0)
+        return parent;
+    if (strcmp(last, "..") == 0)
+        return parent->parent ? parent->parent : &root;
+    return dir_find(parent, last);
+}
+
+const u8 *vfs_file_data(struct vfs_node *node, u64 *size)
+{
+    if (!node || node->type != VFS_TYPE_FILE)
+        return NULL;
+    if (size)
+        *size = node->size;
+    return node->data;
+}
+
+struct vfs_node *vfs_create_file(const char *path, bool truncate)
+{
+    struct vfs_node *n = vfs_lookup(path);
+    if (n) {
+        if (n->type != VFS_TYPE_FILE)
+            return NULL;
+        if (truncate) {
+            bytes_total -= n->size;
+            n->size = 0;
+        }
+        return n;
+    }
+    if (!path || !*path || file_count >= VFS_MAX_FILES)
+        return NULL;
+
+    char last[VFS_NAME_MAX];
+    struct vfs_node *parent = resolve_parent(path, last, false);
+    if (!parent || !last[0] || strcmp(last, ".") == 0 || strcmp(last, "..") == 0)
+        return NULL;
+
+    n = node_alloc(last, VFS_TYPE_FILE, parent);
+    if (!n)
+        return NULL;
+    dir_add(parent, n);
+    file_count++;
+    return n;
+}
+
+i64 vfs_read(struct vfs_node *node, u64 offset, void *buf, u64 len)
+{
+    if (!node || node->type != VFS_TYPE_FILE || !buf)
+        return -1;
+    if (offset >= node->size)
+        return 0;
+    u64 n = node->size - offset;
+    if (n > len)
+        n = len;
+    if (n)
+        memcpy(buf, node->data + offset, n);
+    return (i64)n;
+}
+
+i64 vfs_write(struct vfs_node *node, u64 offset, const void *buf, u64 len)
+{
+    if (!node || node->type != VFS_TYPE_FILE || (!buf && len))
+        return -1;
+    if (len == 0)
+        return 0;
+    if (offset > VFS_FILE_MAX || len > VFS_FILE_MAX - offset)
+        return -1;
+
+    u64 end = offset + len;
+    if (end > node->capacity) {
+        u64 newcap = node->capacity ? node->capacity : 64;
+        while (newcap < end) {
+            if (newcap < 4096)
+                newcap *= 2;
+            else
+                newcap += 4096;
+        }
+        if (newcap > VFS_FILE_MAX)
+            newcap = VFS_FILE_MAX;
+        u8 *nd = (u8 *)kmalloc((size_t)newcap);
+        if (!nd)
+            return -1;
+        if (node->size)
+            memcpy(nd, node->data, node->size);
+        if (node->data)
+            kfree(node->data);
+        node->data = nd;
+        node->capacity = (u32)newcap;
+    }
+    memcpy(node->data + offset, buf, len);
+    if (end > node->size) {
+        bytes_total += end - node->size;
+        node->size = (u32)end;
+    }
+    return (i64)len;
+}
+
+int vfs_readdir(struct vfs_node *dir, u32 index, char *name, size_t name_len)
+{
+    if (!dir || dir->type != VFS_TYPE_DIR || !name || name_len == 0)
+        return 0;
+    u32 i = 0;
+    for (struct vfs_node *c = dir->children; c; c = c->next, i++) {
+        if (i == index) {
+            strncpy(name, c->name, name_len - 1);
+            name[name_len - 1] = '\0';
+            return 1;
+        }
+    }
+    return 0;
+}
+
+u32 vfs_file_count(void)
+{
+    return file_count;
+}
+
+u64 vfs_bytes_total(void)
+{
+    return bytes_total;
+}

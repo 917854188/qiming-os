@@ -10,6 +10,8 @@
 #include "layout.h"
 #include "sched.h"
 #include "spinlock.h"
+#include "vfs.h"
+#include "blk.h"
 
 /*
  * Kernel self-tests, run from the shell with `selftest`.
@@ -103,15 +105,19 @@ static void test_kheap(void)
     ok = ok && kheap_block_count() == base_blocks && kheap_validate();
     check(ok, "kheap alloc/free/zero/coalesce", NULL);
 
-    /* Failure paths and hardening. */
+    /* Failure paths and hardening.  The heap already holds the boot-time VFS
+     * nodes and file buffers, so "near-full" means the largest free block. */
     void *too_big = kmalloc(kheap_size() + 16);
-    void *almost = kmalloc(kheap_size() - 1024);
+    u64 big = kheap_largest_free();
+    void *almost = big ? kmalloc((size_t)big) : NULL;
     bool fok = (too_big == NULL) && (almost != NULL);
     if (almost)
         ((u8 *)almost)[0] = 0x5A;
+    void *over = kmalloc((size_t)big + 16);
     kfree(almost);
+    fok = fok && over == NULL;
     fok = fok && kheap_validate() && kheap_block_count() == base_blocks;
-    check(fok, "kheap failure paths: oversized returns NULL, near-full succeeds", NULL);
+    check(fok, "kheap failure paths: oversized returns NULL, largest free block fits", NULL);
 }
 
 static void test_kheap_stress(void)
@@ -289,6 +295,47 @@ static void test_timer(void)
     check(pit_ticks() > t0, "pit timer ticking", "timer interrupt did not fire");
 }
 
+static void test_vfs(void)
+{
+    struct vfs_node *motd = vfs_lookup("/etc/motd");
+    u64 size = 0;
+    const u8 *data = vfs_file_data(motd, &size);
+    bool ok = data && size > 0 && memcmp(data, "QimingOS", 8) == 0;
+
+    struct vfs_node *f = vfs_create_file("/etc/selftest.txt", true);
+    char buf[32];
+    ok = ok && f != NULL && vfs_write(f, 0, "hello", 5) == 5;
+    ok = ok && vfs_read(f, 0, buf, sizeof(buf)) == 5 && memcmp(buf, "hello", 5) == 0;
+    ok = ok && vfs_read(f, 2, buf, 3) == 3 && memcmp(buf, "llo", 3) == 0;
+    ok = ok && vfs_read(f, 10, buf, sizeof(buf)) == 0;
+    ok = ok && vfs_lookup("/no/such/file") == NULL;
+    check(ok, "vfs/ramfs: lookup, create, read/write", NULL);
+}
+
+static void test_block(void)
+{
+    struct blockdev *ram = blk_find("ram0");
+    struct blockdev *ata = blk_find("ata0");
+    bool ok = ram && ram->sector_count == 128 && ram->sector_size == 512;
+    if (ok) {
+        u8 w[512], r[512];
+        for (int i = 0; i < 512; i++)
+            w[i] = (u8)(i * 7 + 3);
+        ok = blk_write(ram, 127, 1, w) == 0 && blk_read(ram, 127, 1, r) == 0 &&
+             memcmp(w, r, 512) == 0;
+        ok = ok && blk_read(ram, 128, 1, r) != 0;
+    }
+    check(ok, "block: ram0 write/read and bounds", NULL);
+
+    if (ata && ata->sector_count > 64) {
+        u8 hdr[BLK_SECTOR_SIZE];
+        bool aok = blk_read(ata, 64, 1, hdr) == 0 && memcmp(hdr, "QMKB", 4) == 0;
+        check(aok, "block: ata0 reads the boot image header", NULL);
+    } else {
+        kprintf("[SKIP] block: ata0 not attached\n");
+    }
+}
+
 void selftest_run(void)
 {
     st_passed = 0;
@@ -301,6 +348,8 @@ void selftest_run(void)
     test_kheap_stress();
     test_paging();
     test_paging_high();
+    test_vfs();
+    test_block();
     test_sched();
     test_spinlock();
     test_breakpoint();

@@ -10,8 +10,10 @@ kernel and its distributions follow.
 - License: **GPL-2.0-only** (see [LICENSE](LICENSE))
 - Target: x86-64 PC, BIOS boot, QEMU `qemu-system-x86_64`
 - Status: early boot + kernel services; M2 user mode in progress — ring 3,
-  per-process address spaces, SYSCALL entry, static ELF64 loader and an
-  embedded init program work today (v0.1 not released yet)
+  per-process address spaces, SYSCALL entry, static ELF64 loader, user-mode
+  fault isolation, a ramfs/VFS mounted from an embedded initrd (`/sbin/init`,
+  `/etc/motd`) and a first block layer (ramdisk `ram0`, ATA PIO `ata0`) work
+  today (v0.1 not released yet)
 
 ## Repository layout
 
@@ -19,10 +21,12 @@ kernel and its distributions follow.
 boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
-            SYSCALL entry, self-tests
-user/       freestanding ring-3 programs (init.c) and their linker script
+            ramfs/VFS, block layer (ramdisk, ATA PIO), SYSCALL entry, self-tests
+user/       freestanding ring-3 programs: init.c (embedded /sbin/init) and
+            fault.c (crash demo) with their linker script
 include/uapi/qiming/  public user/kernel ABI headers
-tools/      mkimage.py (disk image builder), setup-server.sh (dev box setup)
+tools/      mkimage.py (disk image builder), mkinitrd.py (ramfs builder),
+            setup-server.sh (dev box setup)
 scripts/    test.py (headless QEMU test suite), screenshot.sh (headless VGA
             capture), ppm2png.py (screenshot convert)
 docs/       architecture, boot protocol, syscall ABI, release and distro model

@@ -15,21 +15,25 @@ make run             # interactive: serial output on stdout
 drive, `-display none -serial stdio -monitor none -no-reboot`, and boots it
 twice. The first session waits for the `qiming> ` prompt, drives the serial
 shell (`about`, `dmesg`, `mem`, `e820`, `uptime`, `sleep 100`, `echo`, an
-unknown command, `threads`, `demo`, `selftest`, `runuser`, `panic`), and
-checks the boot log, the high physmap, the log ring buffer and the selftest
-results. `runuser` loads and runs the embedded ring-3 init program: the suite
-checks that it starts as pid 1, says hello from ring 3, reports its pid, sleeps
-with `nanosleep`, exits with status 0, and that the shell is running again
-afterwards. A second `runuser` checks that the process slot and page tables
-are reusable (pid 2). It then
-ends with the `panic` command (full register dump, CPU halted). The second
-session sends `fault` and checks the `#PF` diagnostic (vector, faulting RIP,
-`CR2=0`) and the register dump. The suite reports `X passed, Y failed` and
-exits non-zero if any check fails. QEMU is killed at the end.
+unknown command, `threads`, `demo`, `selftest`, `ls /`, `cat /etc/motd`,
+`lsblk`, `blkread ata0 64 1`, `runuser`, `runfault`, `panic`), and checks the
+boot log (including the ramfs and block-layer boot lines), the high physmap,
+the log ring buffer, the ramfs files, the block devices and the selftest
+results. `runuser` loads and runs `/sbin/init` from the ramfs as a ring-3
+process: the suite checks that it starts as pid 1, says hello from ring 3,
+reports its pid, sleeps with `nanosleep`, exits with status 0, and that the
+shell is running again afterwards. A second `runuser` checks that the process
+slot and page tables are reusable (pid 2). `runfault` runs a ring-3 program
+that dereferences a bad pointer: it must print `user fault`, be killed with
+SIGSEGV (status 139) and leave the shell alive. The first session ends with
+the `panic` command (full register dump, CPU halted). The second session sends
+`fault` and checks the `#PF` diagnostic (vector, faulting RIP, `CR2=0`) and
+the register dump. The suite reports `X passed, Y failed` and exits non-zero
+if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 45 checks. Set `QEMU_MEM` to run another size, e.g. `QEMU_MEM=1536M`
-(44 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+reports 60 checks. Set `QEMU_MEM` to run another size, e.g. `QEMU_MEM=1536M`
+(58 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
 high physmap). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on

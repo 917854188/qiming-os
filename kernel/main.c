@@ -11,6 +11,8 @@
 #include "paging.h"
 #include "pmm.h"
 #include "kheap.h"
+#include "vfs.h"
+#include "blk.h"
 #include "pic.h"
 #include "pit.h"
 #include "keyboard.h"
@@ -70,6 +72,13 @@ void kernel_main(boot_info_t *bi)
     /* 4. Kernel heap (2 MiB from the PMM). */
     kheap_init();
     kprintf("[ ok ] kheap: %llu KiB ready\n", kheap_size() / 1024);
+
+    /* 4b. Ramfs mounted from the embedded initrd, then block devices. */
+    if (!vfs_init())
+        panic("cannot mount ramfs: bad or missing initrd");
+    kprintf("[ ok ] vfs: ramfs mounted at / (%u files, %llu bytes)\n",
+            vfs_file_count(), vfs_bytes_total());
+    blk_init();
 
     /* 5. Interrupt infrastructure. Interrupts stay disabled until the end. */
     idt_init();

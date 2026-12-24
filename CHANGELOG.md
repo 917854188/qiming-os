@@ -39,22 +39,42 @@ All notable user-visible changes are recorded here. The format follows
   and per-process kernel stack (`TSS.rsp0`); per-process page tables with
   higher-half kernel isolation and teardown; static ELF64 loader
   (`kernel/elf.c`); `SYSCALL` entry trampoline (`kernel/sysentry.asm`) with
-  `SYSCALL`/`SYSRET` MSRs; process table (`proc.c`, 4 slots) with
-  `proc_spawn_init`, `proc_wait` and `copy_from_user`/`copy_to_user`;
-  syscalls `write`, `exit`, `getpid`, `nanosleep`, `sched_yield` (others
-  return `-ENOSYS`); embedded ring-3 init program (`user/init.c`, built into
-  `build/user/init.elf` and embedded in the kernel image); shell command
-  `runuser` loads and runs it and reports its exit status.
+  `SYSCALL`/`SYSRET` MSRs; process table (`proc.c`, 8 named slots) with
+  `proc_spawn_path`, `proc_spawn_fault`, `proc_wait` and
+  `copy_from_user`/`copy_to_user`; syscalls `write`, `exit`, `getpid`,
+  `nanosleep`, `sched_yield` (others return `-ENOSYS`); embedded ring-3 init
+  program (`user/init.c`, built into `build/user/init.elf`); shell command
+  `runuser` loads and runs it and reports its exit status. Commit `71df752`
+  adds user-mode fault isolation: ring-3 `#PF`, `#GP`,
+  `#UD`, `#DE`, `#BP` and `#OF` become POSIX signals via
+  `user_fault_signal()` in `kernel/idt.c`; the offending process is killed
+  with wait status `128 + signal` and the kernel keeps running (`runfault`
+  runs `user/fault.c`, exits 139 = SIGSEGV).
+- Filesystem and block layer (M2 slice 1.3): `kernel/vfs.c` — VFS front-end
+  with a ramfs mounted at `/` from an embedded initrd in the `QIR1` format
+  (`tools/mkinitrd.py`; `/sbin/init`, `/etc/motd`), supporting lookup, create,
+  read, write, mkdir and readdir (64 files, 64 KiB each; directories are
+  implicit in entry paths); `kernel/blk.c` — block device registry with
+  sector-bounds-checked read/write, RAM disk `ram0` (64 KiB, 128 sectors), and
+  `kernel/ata.c` — primary-master ATA PIO driver `ata0` (LBA28, 512-byte
+  sectors) probed at boot. New shell commands `ls`, `cat`, `lsblk`, `blkread`;
+  `proc_spawn_path()` starts ELF programs from the ramfs; `selftest` gains
+  ramfs create/read/write/bounds/readdir checks and a block-layer check that
+  reads the boot image's `QMKB` header from `ata0` LBA 64.
 - UAPI header `include/uapi/qiming/syscall.h`: `QK_SYS_*` numbers (matching
   the v1 draft in `docs/syscall-abi.md`), `QK_E*` errno values, `QK_O_*` open
   flags, `struct qk_timespec`.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
-  selftest and two `runuser` round trips through ring 3, defaults to
-  `-m 2048M` (45 checks; `QEMU_MEM=1536M` gives 44), and CI runs both sizes.
-- Tooling: `tools/mkimage.py` disk image builder, `scripts/test.py` headless
-  QEMU test suite, `scripts/screenshot.sh` headless VGA capture,
-  `scripts/ppm2png.py`, `tools/setup-server.sh`, `tools/add-spdx.sh`.
+  selftest, two `runuser` round trips through ring 3, the ramfs (`ls /`,
+  `cat /etc/motd`), the block layer (`lsblk`, `blkread ata0 64 1`) and the
+  fault-isolation demo (`runfault` -> status 139, shell alive), defaults to
+  `-m 2048M` (60 checks; `QEMU_MEM=1536M` gives 58), and CI runs both sizes.
+- Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
+  image builder, `scripts/test.py` headless QEMU test suite,
+  `scripts/screenshot.sh` headless VGA capture, `scripts/ppm2png.py`,
+  `tools/setup-server.sh`, `tools/add-spdx.sh`, `kernel/userprog.asm` embeds
+  the user ELFs and the initrd.
 - Open-source governance files: `LICENSE` (GPL-2.0), `CONTRIBUTING.md`, `DCO`,
   `GOVERNANCE.md`, `MAINTAINERS`, `CODE_OF_CONDUCT.md`, issue/PR templates, CI.
 - Documentation: architecture, boot protocol, syscall ABI draft, package format
@@ -96,6 +116,15 @@ All notable user-visible changes are recorded here. The format follows
   dump were written (seen on a faster CI runner, failing "panic: diagnostic
   printed"). Both tests now wait for the final `The system has been halted`
   line before snapshotting.
+- `dmesg` truncated its ring-buffer dump at 1023 characters because
+  `cmd_dmesg` passed the 8 KiB log buffer through `kprintf("%s", ...)`'s
+  1 KiB format buffer; it now writes the ring with `console_write()` into an
+  8 KiB buffer. `console_log_read()` also returned the oldest bytes instead
+  of the newest when the caller's buffer was smaller than the log.
+- `selftest` "kheap failure paths" assumed a nearly empty heap and failed once
+  the ramfs allocated its nodes; it now sizes the near-full allocation from
+  `kheap_largest_free()`. The block self-test passed a 16-byte buffer to a
+  512-byte sector read (`u8 hdr[16]`) — fixed to `BLK_SECTOR_SIZE`.
 
 ### Notes
 

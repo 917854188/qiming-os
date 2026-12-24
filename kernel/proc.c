@@ -7,13 +7,12 @@
 #include "layout.h"
 #include "io.h"
 #include "string.h"
+#include "vfs.h"
 #include <qiming/syscall.h>
 
 #define MAX_PROCS 8
 #define USER_STACK_TOP_ADDR USER_STACK_TOP
 
-extern const u8 user_init_start[];
-extern const u8 user_init_end[];
 extern const u8 user_fault_start[];
 extern const u8 user_fault_end[];
 extern void syscall_do_exit(void) __attribute__((noreturn));
@@ -27,7 +26,7 @@ struct proc {
     u64 *pml4;     /* PML4 virtual address (kernel physmap) */
     volatile int exited;
     int exit_code;
-    const char *name;
+    char name[24];
 };
 
 static struct proc procs[MAX_PROCS];
@@ -119,7 +118,8 @@ static int spawn_image(const u8 *image, u64 size, const char *name)
     procs[idx].pml4 = pml4;
     procs[idx].exited = 0;
     procs[idx].exit_code = 0;
-    procs[idx].name = name;
+    strncpy(procs[idx].name, name, sizeof(procs[idx].name) - 1);
+    procs[idx].name[sizeof(procs[idx].name) - 1] = '\0';
 
     irq_restore(flags);
     return pid;
@@ -130,9 +130,26 @@ int proc_spawn_image(const u8 *image, u64 size)
     return spawn_image(image, size, "init");
 }
 
+int proc_spawn_path(const char *path)
+{
+    struct vfs_node *node = vfs_lookup(path);
+    u64 size = 0;
+    const u8 *image = vfs_file_data(node, &size);
+    if (!image || size == 0)
+        return -1;
+    const char *base = path;
+    for (const char *p = path; *p; p++) {
+        if (*p == '/')
+            base = p + 1;
+    }
+    if (!*base)
+        base = "init";
+    return spawn_image(image, size, base);
+}
+
 int proc_spawn_init(void)
 {
-    return spawn_image(user_init_start, (u64)(user_init_end - user_init_start), "init");
+    return proc_spawn_path("/sbin/init");
 }
 
 int proc_spawn_fault(void)
@@ -162,7 +179,7 @@ int proc_current_pid(void)
 const char *proc_current_name(void)
 {
     struct proc *p = proc_current();
-    return (p && p->name) ? p->name : "kernel";
+    return p ? p->name : "kernel";
 }
 
 void proc_exit_current(int status)

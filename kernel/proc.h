@@ -15,7 +15,11 @@ void proc_init(void);
  * (>= 1) or -1 on failure. Interrupts must be enabled on return. */
 int proc_spawn_image(const u8 *image, u64 size);
 
-/* Spawn the init program embedded in the kernel image. */
+/* Spawn a ring-3 process from an ELF64 file stored in the VFS
+ * (for example "/sbin/init"). */
+int proc_spawn_path(const char *path);
+
+/* Spawn the init program from the ramfs (/sbin/init). */
 int proc_spawn_init(void);
 
 /* Spawn the embedded user-mode fault demo (deliberately writes to NULL). */

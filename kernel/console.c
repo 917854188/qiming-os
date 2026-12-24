@@ -93,6 +93,8 @@ size_t console_log_read(char *buf, size_t max)
     size_t n = (size_t)MIN(log_total, (u64)(LOG_RING_SIZE - 1));
     if (n > max - 1)
         n = max - 1;
+    /* When the caller's buffer is smaller than the ring, return the NEWEST
+     * n bytes: start from log_head - n, not from the oldest retained byte. */
     u64 start = (log_head + LOG_RING_SIZE - n) % LOG_RING_SIZE;
     for (size_t i = 0; i < n; i++)
         buf[i] = log_ring[(start + i) % LOG_RING_SIZE];

@@ -39,13 +39,16 @@ round-robin scheduler already meets the exit criteria.
 
 ## M2 — User mode and syscall ABI v1 (in progress)
 
-Status (2026-12-25): slice 1 lands ring 3 with per-process page tables, a
-SYSCALL entry trampoline, a static ELF64 loader and an embedded init program
-(`runuser` in the shell); `write`, `exit`, `getpid`, `nanosleep` and
-`sched_yield` work, and the headless suite covers the round trip twice (45
-checks with `-m 2048M`, 44 with `-m 1536M`); CI is green on `46a0d36` (run
-51626044167). Not yet: `fork`/`execve`/`wait4`, `/sbin/init` from a
-filesystem, user-mode fault recovery, userland repo, pipes.
+Status (2026-12-25): user mode works end to end — ring 3 with per-process page
+tables, a SYSCALL entry trampoline, a static ELF64 loader, an embedded init
+program (`runuser`), and user-mode fault isolation (a ring-3 fault kills only
+that process with a POSIX signal; `runfault` exits 139 = SIGSEGV; commit
+`71df752`). Slice 1.3 adds a VFS with a ramfs mounted from an embedded initrd
+(`/sbin/init`, `/etc/motd`) and the first block layer (ramdisk `ram0`,
+primary-master ATA PIO `ata0`) with `ls`, `cat`, `lsblk` and `blkread`; the
+headless suite passes 60/60 checks at 2 GiB and 58/58 at 1536M and 1024M.
+Not yet: `fork`/`execve`/`wait4`, pipes, booting `/sbin/init` as pid 1, the
+separate `qiming-userland` repository.
 
 - GDT with TSS, ring 3 code/data segments, syscall/sysret (or int 0x80 first),
   per-process address space (higher-half kernel, user range split), process
@@ -60,9 +63,9 @@ filesystem, user-mode fault recovery, userland repo, pipes.
 
 ## M3 — Filesystems, block layer, drivers
 
-- VFS layer, ramfs (initrd), QFS (simple read-write) and/or FAT32 for
-  interop; block layer + ATA PIO (AHCI later); `/dev` nodes as files (ttyS0,
-  tty0, kbd0, mem, null).
+- Extend the M2 ramfs/VFS and block layer (ramdisk `ram0`, ATA PIO `ata0`):
+  QFS (simple read-write) and/or FAT32 for persistence, AHCI; `/dev` nodes as
+  files (ttyS0, tty0, kbd0, mem, null).
 - Better input: ANSI escape parsing, job control signals (SIGINT), basic
   line discipline; VGA framebuffer mode option.
 - `qpm` package manager prototype implementing `docs/package-format.md`.

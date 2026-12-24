@@ -14,6 +14,8 @@
 #include "proc.h"
 #include "selftest.h"
 #include "panic.h"
+#include "vfs.h"
+#include "blk.h"
 
 #define LINE_MAX 128
 
@@ -54,7 +56,11 @@ static void cmd_help(void)
     kprintf("  dmesg      show the kernel console ring buffer\n");
     kprintf("  echo TEXT  print TEXT\n");
     kprintf("  clear      clear the screen\n");
-    kprintf("  runuser    load and run the embedded ring-3 init program\n  runfault   run a ring-3 program that faults; only that process dies\n  selftest   run kernel self-tests\n");
+    kprintf("  ls [PATH]  list a ramfs directory (default /)\n");
+    kprintf("  cat PATH   print a ramfs file\n");
+    kprintf("  lsblk      list block devices\n");
+    kprintf("  blkread DEV LBA [COUNT]  hex-dump sectors of a block device\n");
+    kprintf("  runuser    run /sbin/init from the ramfs in ring 3\n  runfault   run a ring-3 program that faults; only that process dies\n  selftest   run kernel self-tests\n");
     kprintf("  fault      trigger a page fault (for testing exception reports)\n");
     kprintf("  reboot     reboot the machine\n");
     kprintf("  halt       stop the CPU\n");
@@ -67,7 +73,7 @@ static void cmd_about(void)
     kprintf("Kernel: Qiming Kernel, written from scratch in C and NASM.\n");
     kprintf("Boot: custom two-stage BIOS bootloader, no GRUB, no Multiboot.\n");
     kprintf("Features: 64-bit long mode, paging, PMM, kernel heap, IDT/PIC/PIT,\n");
-    kprintf("          PS/2 keyboard, serial console, preemptive scheduler, shell,\n          ring-3 user mode with ELF64 loader and SYSCALL interface.\n");
+    kprintf("          PS/2 keyboard, serial console, preemptive scheduler, shell,\n          ramfs/VFS with embedded initrd, block layer (ramdisk, ATA PIO),\n          ring-3 user mode with ELF64 loader and SYSCALL interface.\n");
     kprintf("License: GPL-2.0-only (open source).\n");
 }
 
@@ -161,9 +167,11 @@ static void cmd_sleep(char *arg)
 
 static void cmd_dmesg(void)
 {
-    char buf[4096];
+    /* The ring buffer can hold up to 8 KiB; kprintf formats through a 1 KiB
+     * scratch buffer, so write the log straight to the console instead. */
+    char buf[8192];
     console_log_read(buf, sizeof(buf));
-    kprintf("%s", buf);
+    console_write(buf);
     if (buf[0] && buf[strlen(buf) - 1] != '\n')
         kprintf("\n");
 }
@@ -180,12 +188,133 @@ static void cmd_clear(void)
     console_clear();
 }
 
+static void trim_trailing(char *s)
+{
+    size_t n = strlen(s);
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t'))
+        s[--n] = '\0';
+}
+
+static void cmd_ls(char *arg)
+{
+    trim_trailing(arg);
+    const char *path = *arg ? arg : "/";
+    struct vfs_node *dir = vfs_lookup(path);
+    if (!dir) {
+        kprintf("ls: %s: no such file or directory\n", path);
+        return;
+    }
+    if (dir->type != VFS_TYPE_DIR) {
+        kprintf("%s\n", dir->name);
+        return;
+    }
+    size_t plen = strlen(path);
+    int need_slash = !(plen > 0 && path[plen - 1] == '/');
+    for (u32 i = 0; ; i++) {
+        char name[VFS_NAME_MAX];
+        if (!vfs_readdir(dir, i, name, sizeof(name)))
+            break;
+        char full[VFS_PATH_MAX];
+        ksnprintf(full, sizeof(full), "%s%s%s", path, need_slash ? "/" : "", name);
+        struct vfs_node *c = vfs_lookup(full);
+        kprintf("%s%s\n", name, (c && c->type == VFS_TYPE_DIR) ? "/" : "");
+    }
+}
+
+static void cmd_cat(char *arg)
+{
+    trim_trailing(arg);
+    if (!*arg) {
+        kprintf("usage: cat PATH\n");
+        return;
+    }
+    struct vfs_node *node = vfs_lookup(arg);
+    if (!node) {
+        kprintf("cat: %s: no such file\n", arg);
+        return;
+    }
+    if (node->type != VFS_TYPE_FILE) {
+        kprintf("cat: %s: is a directory\n", arg);
+        return;
+    }
+    u64 size = 0;
+    const u8 *data = vfs_file_data(node, &size);
+    if (size)
+        console_write_n((const char *)data, (size_t)size);
+    if (size == 0 || data[size - 1] != '\n')
+        kprintf("\n");
+}
+
+static void cmd_lsblk(void)
+{
+    int n = blk_device_count();
+    kprintf("dev   sector_size  sectors\n");
+    for (int i = 0; i < n; i++) {
+        struct blockdev *d = blk_get(i);
+        kprintf("%-5s %-12u %llu\n", d->name, d->sector_size, d->sector_count);
+    }
+}
+
+static void cmd_blkread(char *arg)
+{
+    char *p = arg;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    char *devname = p;
+    while (*p && *p != ' ' && *p != '\t')
+        p++;
+    if (*p)
+        *p++ = '\0';
+    while (*p == ' ' || *p == '\t')
+        p++;
+    char *lba_s = p;
+    while (*p && *p != ' ' && *p != '\t')
+        p++;
+    if (*p)
+        *p++ = '\0';
+    while (*p == ' ' || *p == '\t')
+        p++;
+    char *count_s = p;
+    while (*p && *p != ' ' && *p != '\t')
+        p++;
+    if (*p)
+        *p = '\0';
+
+    u64 lba = 0, count = 1;
+    bool ok = *devname && parse_u64(lba_s, &lba) &&
+              (!*count_s || parse_u64(count_s, &count));
+    if (!ok || count == 0 || count > 4) {
+        kprintf("usage: blkread DEV LBA [COUNT]  (COUNT 1..4)\n");
+        return;
+    }
+    struct blockdev *d = blk_find(devname);
+    if (!d) {
+        kprintf("blkread: no such device: %s\n", devname);
+        return;
+    }
+    if (d->sector_size != BLK_SECTOR_SIZE) {
+        kprintf("blkread: unsupported sector size %u\n", d->sector_size);
+        return;
+    }
+    u8 buf[4 * BLK_SECTOR_SIZE];
+    if (blk_read(d, lba, (u32)count, buf) != 0) {
+        kprintf("blkread: read failed (lba %llu)\n", lba);
+        return;
+    }
+    for (u32 s = 0; s < (u32)count; s++) {
+        kprintf("sector %llu:", lba + s);
+        for (u32 i = 0; i < 16; i++)
+            kprintf(" %02x", buf[s * BLK_SECTOR_SIZE + i]);
+        kprintf("\n");
+    }
+}
+
 static void cmd_runuser(void)
 {
     int status = -1;
     int pid = proc_spawn_init();
     if (pid < 0) {
-        kprintf("runuser: failed to load the embedded init program\n");
+        kprintf("runuser: failed to load /sbin/init from the ramfs\n");
         return;
     }
     kprintf("runuser: started pid %d (ring 3)\n", pid);
@@ -274,6 +403,14 @@ static void shell_exec(char *cmdline)
         kprintf("%s\n", *arg ? arg : "");
     } else if (strcmp(cmd, "clear") == 0) {
         cmd_clear();
+    } else if (strcmp(cmd, "ls") == 0) {
+        cmd_ls(arg);
+    } else if (strcmp(cmd, "cat") == 0) {
+        cmd_cat(arg);
+    } else if (strcmp(cmd, "lsblk") == 0) {
+        cmd_lsblk();
+    } else if (strcmp(cmd, "blkread") == 0) {
+        cmd_blkread(arg);
     } else if (strcmp(cmd, "runuser") == 0) {
         cmd_runuser();
     } else if (strcmp(cmd, "runfault") == 0) {

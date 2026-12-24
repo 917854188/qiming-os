@@ -1,17 +1,17 @@
 ; SPDX-License-Identifier: GPL-2.0-only
-; Embeds small ring-3 programs into the kernel image.
-; The kernel's ELF loader parses these images at run time; nothing here is
-; executable kernel code.
+; Embeds the initrd archive and small ring-3 demo programs in the kernel.
+; The kernel parses these images at run time; nothing here is executable
+; kernel code.
 bits 64
 section .rodata
-global user_init_start
-global user_init_end
+global initrd_start
+global initrd_end
 global user_fault_start
 global user_fault_end
 
-user_init_start:
-    incbin "build/user/init.elf"
-user_init_end:
+initrd_start:
+    incbin "build/initrd.img"
+initrd_end:
 
 user_fault_start:
     incbin "build/user/fault.elf"

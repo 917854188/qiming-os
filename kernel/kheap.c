@@ -186,6 +186,21 @@ u64 kheap_size(void)
     return KHEAP_SIZE;
 }
 
+u64 kheap_largest_free(void)
+{
+    u64 flags = irq_save();
+    u64 best = 0;
+    kblock_t *b = heap_head;
+    for (u32 guard = 0; b && guard < 262144; guard++, b = b->next) {
+        if (b->magic != KHEAP_MAGIC)
+            break;
+        if (b->free && b->size > best)
+            best = b->size;
+    }
+    irq_restore(flags);
+    return best;
+}
+
 u64 kheap_block_count(void)
 {
     return block_count;

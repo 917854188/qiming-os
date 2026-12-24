@@ -149,6 +149,11 @@ def main():
         check("paging enabled and identity map removed", "[ ok ] paging" in boot)
         check("physical memory manager initialised", "[ ok ] pmm" in boot)
         check("kernel heap initialised", "[ ok ] kheap" in boot)
+        check("ramfs mounted from the embedded initrd",
+              "[ ok ] vfs: ramfs mounted at / (2 files" in boot, boot)
+        check("block layer: ramdisk and ATA disk registered",
+              "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
+              and "ata0 (" in boot, boot)
         check("interrupts / scheduler initialised", "[ ok ] scheduler" in boot)
         check("paging: physmap extended beyond boot window",
               "physmap covers" in boot and "high at 0x" in boot, boot)
@@ -186,6 +191,20 @@ def main():
 
         out = s.command("echo hello world")
         check("echo: argument echoed", "hello world" in out, out)
+
+        out = s.command("ls /")
+        check("ls: root lists sbin and etc", "sbin/" in out and "etc/" in out, out)
+
+        out = s.command("cat /etc/motd")
+        check("cat: motd read from the ramfs", "hello from the ramfs" in out, out)
+
+        out = s.command("lsblk")
+        check("lsblk: ram0 and ata0 listed",
+              "ram0" in out and "128" in out and "ata0" in out, out)
+
+        out = s.command("blkread ata0 64 1")
+        check("blkread: ata0 LBA 64 carries the QMKB header",
+              "sector 64:" in out and "51 4d 4b 42 01" in out, out)
 
         out = s.command("bogus-command")
         check("unknown command handled", "unknown command" in out, out)
@@ -229,6 +248,9 @@ def main():
         check("selftest: covers heap stress, paging, scheduler, spinlock, #BP",
               all(k in out for k in ("kheap stress", "paging map/translate/unmap",
                                      "scheduler: sleep/wake", "spinlock:", "#BP")), out)
+        check("selftest: covers ramfs and block layer",
+              "vfs/ramfs:" in out and "block: ram0" in out
+              and "block: ata0" in out, out)
         if managed_mib > 1024:
             check("selftest: high physmap above 1 GiB usable",
                   "high physmap above 1 GiB usable" in out, out)

@@ -102,9 +102,16 @@ number and must be documented here in the same PR.
   user pointers are validated by `copy_from_user` / `copy_to_user` against
   `USER_ADDR_LIMIT = 2^47` and the process page table.
 - Syscall entry switches to the per-process kernel stack (`tss.rsp0` /
-  `cpu_kstack_top`) and returns to ring 3 via `iretq`. First failure of a user
-  program (page fault, illegal instruction) is a kernel panic in 0.1.0; killing
-  the offending process instead is an M2 follow-up.
+  `cpu_kstack_top`) and returns to ring 3 via `iretq`. Faults raised in ring 3
+  (`#PF`, `#GP`, `#UD`, `#DE`, `#BP`, `#OF`) are delivered as POSIX signals:
+  the default action kills only the offending process and the kernel records
+  wait status `128 + signal` (e.g. 139 = 128 + SIGSEGV); the shell keeps
+  running. Kernel-mode faults are still a kernel panic.
+- Programs are started from paths in the ramfs mounted at `/` (see
+  `docs/architecture.md`): `proc_spawn_path("/sbin/init")` loads the ELF64
+  image. File syscalls over the ramfs (`open`/`read`/`close`/`mkdir` etc.) are
+  not exposed yet and still return `-ENOSYS`; the loader is the only consumer
+  of the ramfs today.
 - The embedded init program (`user/init.c`) is linked with `user/user.ld` and
   embedded in the kernel image by `kernel/userprog.asm`; `make` produces
   `build/user/init.elf`.
