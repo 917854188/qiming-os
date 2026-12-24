@@ -167,11 +167,11 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(22 files" in boot or "(21 files" in boot or "(20 files" in boot
+              and ("(23 files" in boot or "(22 files" in boot or "(21 files" in boot or "(20 files" in boot
                    or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot
                    or "(8 files" in boot or "(7 files" in boot or "(5 files" in boot
                    or "(4 files" in boot), boot)
-        has_userland = ("(22 files" in boot or "(21 files" in boot or "(20 files" in boot
+        has_userland = ("(23 files" in boot or "(22 files" in boot or "(21 files" in boot or "(20 files" in boot
                         or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot)
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
@@ -776,6 +776,30 @@ def main():
             check("dev: /dev/null discards output",
                   "run: pid %d exited with status 0" % (dev_pid + 5) in out
                   and "hi\r\n" not in out, out)
+
+            # Signal handlers (sigaction/sigreturn) and Ctrl-C.  The dev
+            # block's last child was dev_pid+7, so sighandler starts at
+            # dev_pid+8.
+            sigh_pid = dev_pid + 8
+            out = s.command("run /bin/sighandler", timeout=20.0)
+            check("signals: /bin/sighandler reports 4 passed checks",
+                  "sighandler: 4 passed, 0 failed" in out
+                  and "sighandler: FAIL" not in out
+                  and "run: pid %d exited with status 0" % sigh_pid in out, out)
+
+            s.send("run /bin/sighandler -c")
+            wait_pos = s.wait_for("sighandler: waiting for ctrl-c", 15.0)
+            s.proc.stdin.write(b"\x03")
+            s.proc.stdin.flush()
+            end_pos = s.wait_for(
+                "run: pid %d exited with status 0" % (sigh_pid + 4), 15.0,
+                start=wait_pos)
+            seg = s.snapshot()[wait_pos:end_pos].decode(errors="replace")
+            check("signals: Ctrl-C runs the SIGINT handler and read returns -EINTR",
+                  "sighandler: PASS Ctrl-C runs the SIGINT handler and read "
+                  "returns -EINTR" in seg, seg)
+            end = s.wait_prompt(10.0)
+            s.cursor = end + len(PROMPT.encode())
 
         # Final test: deliberate panic prints a diagnostic and halts the CPU.
         start = s.cursor

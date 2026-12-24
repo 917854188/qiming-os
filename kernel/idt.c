@@ -159,7 +159,7 @@ void isr_dispatch(trap_frame_t *tf)
             /* A process spinning in ring 3 (no syscalls) still takes queued
              * signals on the timer tick. */
             if ((tf->cs & 3) == 3)
-                proc_check_signals();
+                proc_check_signals(tf);
         } else if (irq == 1) {
             keyboard_irq();
         } else if (irq == 4) {

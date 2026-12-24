@@ -208,6 +208,31 @@ All notable user-visible changes are recorded here. The format follows
   libc): `/dev/null`, `/dev/zero`, `/dev/tty`, `/dev/mem`, `stat`, access
   modes, `unlink`, `lseek` and `ioctl`. `qiming-userland` now has 14
   programs.
+- Signal handlers and Ctrl-C (M3 slice 2.2): new syscalls `sigaction` (30)
+  and `sigreturn` (31). `struct proc` gained `sig_handlers[32]` and
+  `sig_frame`; `sigaction(sig, act, old)` installs `QK_SIG_DFL` (0),
+  `QK_SIG_IGN` (1, used for `SIGINT` by `sh`) or a user handler
+  (`void handler(int sig)`) for signals 1..31 except `SIGKILL`, and reports
+  the previous action; handlers are inherited across `fork` and reset by
+  `execve`. `proc_check_signals(tf)` now takes the trap frame and, for a
+  handled signal, pushes `struct sigframe` (21 saved registers), a 9-byte
+  `mov $31,%rax; syscall` trampoline and a return slot on the user stack
+  (16-byte aligned, `RSP % 16 == 8` at handler entry), sets `RIP`/`RDI`/
+  `RSP`, and `sigreturn` restores the saved context (including `RAX`, so an
+  interrupted `read` returns `-EINTR`). Only one handler frame is active at
+  a time; other signals stay pending until `sigreturn`. `QK_SIGUSR2=12` was
+  added to the UAPI. Ctrl-C (`0x03`) in `console_read_user()` echoes `^C`,
+  queues `SIGINT` on the reading process and returns `-EINTR`; the kernel
+  shell discards the line and reprompts; interactive and `-c` `sh` ignore
+  `SIGINT`, and the interactive prompt reprompts with `$ ` when a read is
+  interrupted (partial input discarded). New embedded `/bin/sighandler` (no
+  libc, 4 checks plus a `-c` Ctrl-C mode): handler runs and `sigreturn`
+  resumes a spinning child (exit 42), `SIG_IGN` survives `SIGUSR2` (exit
+  5), an unhandled `SIGTERM` still terminates (status 15), `sigaction`
+  queries the old action and restores `SIG_DFL`; `sighandler -c` waits for
+  Ctrl-C and checks that the handler ran and `read` returned `-EINTR`.
+  `qiming-userland` gained `qk_sigaction`/`qk_sigreturn` wrappers and
+  `qk_strerror` maps `-EINTR` to "interrupted system call".
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -236,17 +261,19 @@ All notable user-visible changes are recorded here. The format follows
   showing `hello 1.0.0`, `qpm install nosuch` failing with status 1, and
   `qpm remove hello` removing `/usr/bin/qhello`) and the device nodes
   (`run /bin/devtest` reporting 11 passed checks, `ls /dev`, `head -c 16
-  /dev/zero | wc -c`, and `echo hi > /dev/null; cat /dev/null`);
-  defaults to `-m 2048M` (140 checks; `QEMU_MEM=1536M` gives 139,
-  `QEMU_MEM=1024M` gives 138), and CI runs the 2048M and 1536M matrices.
+  /dev/zero | wc -c`, and `echo hi > /dev/null; cat /dev/null`) and the
+  signal handlers (`run /bin/sighandler` reporting 4 passed checks and
+  `run /bin/sighandler -c` receiving a real Ctrl-C byte on the serial
+  console); defaults to `-m 2048M` (142 checks; `QEMU_MEM=1536M` gives 141,
+  `QEMU_MEM=1024M` gives 140), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
-  `/bin/devtest`, `/etc/motd` plus
+  `/bin/devtest`, `/bin/sighandler`, `/etc/motd` plus
   `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
   `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`, `/bin/grep`,
   `/bin/sleep` and `/bin/qpm` when `qiming-userland` is present, plus the
   demo repository `/repo/index.json` and
-  `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (22 files; the boot log reports
-  `ramfs mounted at / (22 files, ...)`, or 8 without the userland checkout).
+  `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (23 files; the boot log reports
+  `ramfs mounted at / (23 files, ...)`, or 9 without the userland checkout).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `tools/mkfs.py` QFS1 data disk image builder,
   `tools/mkpkg.py` `.qpk`/repository builder (the `/repo` demo),

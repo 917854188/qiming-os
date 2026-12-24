@@ -4,6 +4,7 @@
 
 #include "types.h"
 #include "idt.h"
+#include <qiming/syscall.h>
 
 #define USER_STACK_TOP   0x800000ULL /* user stack grows down from here */
 #define USER_STACK_PAGES 4           /* 16 KiB user stack */
@@ -120,9 +121,22 @@ i64 proc_munmap(u64 addr, u64 len);
 int proc_kill(int pid, int sig);
 
 /* Deliver a pending signal to the calling process. Called on every return to
- * user mode (syscall exit and timer interrupt). Never returns if the signal
- * terminates the process. */
-void proc_check_signals(void);
+ * user mode (syscall exit and timer interrupt) with the trap frame that will
+ * be restored.  Installs a user handler frame on the user stack when the
+ * signal has a handler; never returns if the signal terminates the process. */
+void proc_check_signals(trap_frame_t *tf);
+
+/* sigaction(): install (act != NULL) a signal handler and/or report the
+ * previous action in *old (old != NULL).  Signals 1..31 except SIGKILL can be
+ * caught; QK_SIG_DFL and QK_SIG_IGN restore the default / ignore actions.
+ * Returns 0 or -QK_EINVAL. */
+int proc_sigaction(int sig, const struct qk_sigaction *act,
+                   struct qk_sigaction *old);
+
+/* sigreturn(): restore the user context saved when a signal handler was
+ * entered (from proc->sig_frame) into `tf`.  Returns the saved RAX value or
+ * -QK_EINVAL / -QK_EFAULT. */
+i64 proc_sigreturn(trap_frame_t *tf);
 
 /* Terminate the current process with `status`. Never returns. */
 void proc_exit_current(int status) __attribute__((noreturn));

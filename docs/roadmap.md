@@ -103,10 +103,20 @@ and 133/133 at 1024M. Slice 2.1 adds `/dev` character-device nodes
 `/dev/ttyS0`, `/dev/kbd0`, `/dev/mem`; `VFS_TYPE_DEV`, `DT_CHR`, `-EPERM`
 unlink, `-ESPIPE` lseek), the `ioctl` syscall (`TIOCGWINSZ` -> 80x25,
 `-ENOTTY` elsewhere), `head -c`, the `qk_ioctl()` wrapper and the embedded
-`/bin/devtest` (11 checks); the initrd now carries 22 files with the userland
-and the suite passes 140/140 checks at 2 GiB, 139/139 at 1536M and 138/138 at
-1024M. Not yet: signal handlers, and the kernel shell being replaced by
-`/bin/sh` running as pid 1 in ring 3.
+`/bin/devtest` (11 checks); the initrd then carried 22 files with the
+userland and the suite passed 140/140 checks at 2 GiB, 139/139 at 1536M and
+138/138 at 1024M. Slice 2.2 adds signal handlers: `sigaction` (30) and
+`sigreturn` (31), per-process `sig_handlers[32]` and `sig_frame`, a user-stack
+`sigframe` plus syscall trampoline so a handler can return and resume the
+interrupted context (`read` returns `-EINTR`), handler inheritance across
+`fork` and reset on `execve`, Ctrl-C (`0x03`) in console reads queuing
+`SIGINT` and returning `-EINTR`, the shell discarding the interrupted line and
+reprompting, `sh` ignoring `SIGINT` and reprompting, and the embedded
+`/bin/sighandler` (4 handler checks plus a `-c` Ctrl-C mode); the initrd now
+carries 23 files with the userland and the suite passes 142/142 checks at
+2 GiB, 141/141 at 1536M and 140/140 at 1024M. Not yet: nested signals,
+`SA_RESTART`, job control, and the kernel shell being replaced by `/bin/sh`
+running as pid 1 in ring 3.
 
 - GDT with TSS, ring 3 code/data segments, syscall/sysret (or int 0x80 first),
   per-process address space (higher-half kernel, user range split), process
@@ -128,10 +138,11 @@ and the suite passes 140/140 checks at 2 GiB, 139/139 at 1536M and 138/138 at
   files (**done, slice 2.1**: `/dev/null`, `/dev/zero`, `/dev/console`,
   `/dev/tty`, `/dev/tty0`, `/dev/ttyS0`, `/dev/kbd0`, `/dev/mem` with
   `ioctl(TIOCGWINSZ)`; `/dev/mem` access is a stub returning `-EPERM`).
-- Better input: ANSI escape parsing, job control signals (SIGINT/Ctrl-C),
-  signal handlers/sigaction, basic line discipline; VGA framebuffer mode
-  option. (Basic `kill` delivery from slice 1.7 is done; handlers and `SIGINT`
-  from the keyboard are still open.)
+- Better input: ANSI escape parsing, job control (process groups, stopping
+  jobs), basic line discipline; VGA framebuffer mode option. (Basic `kill`
+  delivery from slice 1.7, `sigaction` handlers and Ctrl-C `SIGINT` from the
+  console are done in slice 2.2; ANSI escapes, nesting and job control are
+  still open.)
 - `qpm` package manager prototype implementing `docs/package-format.md`
   (**done, slice 2.0**: `tools/mkpkg.py`, demo repository `/repo` in the
   initrd, `qpm list|info|install|remove` with SHA-256 and ustar validation,

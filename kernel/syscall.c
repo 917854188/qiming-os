@@ -132,6 +132,16 @@ static i64 console_read_user(u64 ubuf, u64 len)
             console_write_n("\n", 1);
             break;
         }
+        if (c == 0x03) {
+            /* Ctrl-C: echo ^C and queue SIGINT on the reading process.  An
+             * installed handler runs on the return to user mode; read()
+             * reports -QK_EINTR afterwards. */
+            console_write_n("^C\n", 3);
+            int me = proc_current_pid();
+            if (me > 0)
+                proc_kill(me, QK_SIGINT);
+            return -QK_EINTR;
+        }
         if (c == '\b' || c == 0x7f) {
             if (count > 0) {
                 count--;
@@ -674,6 +684,28 @@ static i64 sys_waitpid(u64 upid, u64 ustatus, u64 options)
     return sys_wait4(upid, ustatus, options, 0);
 }
 
+static i64 sys_sigaction(u64 usig, u64 uact, u64 uold)
+{
+    struct qk_sigaction act;
+    struct qk_sigaction old;
+    if (usig < 1 || usig > 31 || usig == QK_SIGKILL)
+        return -QK_EINVAL;
+    if (uact && copy_from_user(&act, uact, sizeof(act)) != 0)
+        return -QK_EFAULT;
+    int r = proc_sigaction((int)usig, uact ? &act : NULL,
+                           uold ? &old : NULL);
+    if (r < 0)
+        return r;
+    if (uold && copy_to_user(uold, &old, sizeof(old)) != 0)
+        return -QK_EFAULT;
+    return 0;
+}
+
+static i64 sys_sigreturn(trap_frame_t *tf)
+{
+    return proc_sigreturn(tf);
+}
+
 static i64 sys_gettimeofday(u64 utv, u64 utz)
 {
     (void)utz; /* no timezone information */
@@ -808,6 +840,12 @@ void syscall_dispatch(trap_frame_t *tf)
     case QK_SYS_waitpid:
         ret = sys_waitpid(a1, a2, a3);
         break;
+    case QK_SYS_sigaction:
+        ret = sys_sigaction(a1, a2, a3);
+        break;
+    case QK_SYS_sigreturn:
+        ret = sys_sigreturn(tf);
+        break;
     case QK_SYS_mmap:
         ret = sys_mmap(a1, a2, a3, a4, a5, a6);
         break;
@@ -822,7 +860,8 @@ void syscall_dispatch(trap_frame_t *tf)
         break;
     }
     tf->rax = (u64)ret;
-    /* A signal queued on this process takes effect on the way back to ring 3;
-     * the default action is termination, so this may not return. */
-    proc_check_signals();
+    /* A signal queued on this process takes effect on the way back to ring 3:
+     * a handler replaces the trap frame's RIP/RSP, the default action is
+     * termination, so this may not return. */
+    proc_check_signals(tf);
 }

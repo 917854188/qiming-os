@@ -33,6 +33,8 @@ struct proc {
     volatile int exited;
     int exit_code;
     u64 pending_signals; /* bit mask of queued signals (bit = signal number) */
+    u64 sig_handlers[32]; /* installed handler (0 DFL, 1 IGN, else user VA) */
+    u64 sig_frame;        /* user address of the active handler frame, or 0 */
     char name[24];
     struct qk_file fds[PROC_MAX_FDS];
     struct vfs_node *cwd;
@@ -259,6 +261,8 @@ static int spawn_image_argv(const u8 *image, u64 size, const char *name,
     procs[idx].exited = 0;
     procs[idx].exit_code = 0;
     procs[idx].pending_signals = 0;
+    memset(procs[idx].sig_handlers, 0, sizeof(procs[idx].sig_handlers));
+    procs[idx].sig_frame = 0;
     init_console_fds(&procs[idx]);
     procs[idx].cwd = vfs_root();
     procs[idx].brk_start = img_end;
@@ -399,6 +403,9 @@ int proc_fork(const trap_frame_t *tf)
     procs[idx].exited = 0;
     procs[idx].exit_code = 0;
     procs[idx].pending_signals = 0;
+    memcpy(procs[idx].sig_handlers, parent->sig_handlers,
+           sizeof(procs[idx].sig_handlers));
+    procs[idx].sig_frame = parent->sig_frame;
     strncpy(procs[idx].name, parent->name, sizeof(procs[idx].name) - 1);
     procs[idx].name[sizeof(procs[idx].name) - 1] = '\0';
     /* The child inherits the open file table and current directory; offsets
@@ -519,6 +526,10 @@ int proc_execve(const char *path, u64 uargv, trap_frame_t *tf)
     p->brk_start = new_end;
     p->brk_cur = new_end;
     memset(p->vmas, 0, sizeof(p->vmas));
+    /* Signal dispositions reset to the default on execve(). */
+    memset(p->sig_handlers, 0, sizeof(p->sig_handlers));
+    p->sig_frame = 0;
+    p->pending_signals = 0;
 
     sched_set_user_cr3(new_phys);
     sched_set_current_name(base);
@@ -792,6 +803,8 @@ int proc_wait4(int pid, int *raw_status)
                 procs[i].pml4 = NULL;
                 procs[i].parent_pid = 0;
                 procs[i].pending_signals = 0;
+                memset(procs[i].sig_handlers, 0, sizeof(procs[i].sig_handlers));
+                procs[i].sig_frame = 0;
                 memset(procs[i].fds, 0, sizeof(procs[i].fds));
                 procs[i].cwd = NULL;
                 procs[i].brk_start = 0;
@@ -853,30 +866,158 @@ int proc_kill(int pid, int sig)
     return -QK_ESRCH;
 }
 
-void proc_check_signals(void)
+/* User context pushed on the user stack when a signal handler is entered.
+ * The handler runs with its signal number in RDI and returns into a small
+ * trampoline placed above the frame that executes sigreturn (syscall 31). */
+struct sigframe {
+    u64 r15, r14, r13, r12, r11, r10, r9, r8;
+    u64 rdi, rsi, rbp, rbx, rdx, rcx, rax;
+    u64 rip, rflags, rsp;
+};
+
+#define SIGFRAME_RESERVE 256u /* bytes reserved below the interrupted RSP */
+#define SIGFRAME_STUB_OFF 176u /* frame (168 bytes) rounded up to 16 */
+
+int proc_sigaction(int sig, const struct qk_sigaction *act,
+                   struct qk_sigaction *old)
+{
+    struct proc *p = proc_current();
+    if (!p)
+        return -QK_EPERM;
+    if (sig < 1 || sig > 31 || sig == QK_SIGKILL)
+        return -QK_EINVAL;
+    if (old) {
+        old->sa_handler = p->sig_handlers[sig];
+        old->sa_flags = 0;
+        old->sa_restorer = 0;
+    }
+    if (act) {
+        u64 h = act->sa_handler;
+        if (h != QK_SIG_DFL && h != QK_SIG_IGN &&
+            (h < USER_IMAGE_MIN_ADDR || h >= USER_ADDR_LIMIT))
+            return -QK_EINVAL;
+        p->sig_handlers[sig] = h;
+    }
+    return 0;
+}
+
+i64 proc_sigreturn(trap_frame_t *tf)
+{
+    struct proc *p = proc_current();
+    if (!p || p->sig_frame == 0)
+        return -QK_EINVAL;
+    struct sigframe f;
+    if (copy_from_user(&f, p->sig_frame, sizeof(f)) != 0)
+        return -QK_EFAULT;
+    p->sig_frame = 0;
+    tf->r15 = f.r15;
+    tf->r14 = f.r14;
+    tf->r13 = f.r13;
+    tf->r12 = f.r12;
+    tf->r11 = f.r11;
+    tf->r10 = f.r10;
+    tf->r9 = f.r9;
+    tf->r8 = f.r8;
+    tf->rdi = f.rdi;
+    tf->rsi = f.rsi;
+    tf->rbp = f.rbp;
+    tf->rbx = f.rbx;
+    tf->rdx = f.rdx;
+    tf->rcx = f.rcx;
+    tf->rax = f.rax;
+    tf->rip = f.rip;
+    tf->rflags = f.rflags;
+    tf->rsp = f.rsp;
+    return (i64)f.rax;
+}
+
+void proc_check_signals(trap_frame_t *tf)
 {
     struct proc *p = proc_current();
     if (!p || !p->pending_signals)
         return;
 
-    u64 pend = p->pending_signals;
-    /* There are no signal handlers: SIGCHLD is simply ignored. */
-    pend &= ~(1ULL << QK_SIGCHLD);
-    if (!pend) {
-        p->pending_signals = 0;
+    for (;;) {
+        u64 pend = p->pending_signals;
+        if (!pend)
+            return;
+        int sig = 0;
+        for (int s = 1; s <= 31; s++) {
+            if (pend & (1ULL << s)) {
+                sig = s;
+                break;
+            }
+        }
+        if (sig == 0) {
+            p->pending_signals = 0;
+            return;
+        }
+        u64 handler = p->sig_handlers[sig];
+        if (handler == QK_SIG_IGN ||
+            (sig == QK_SIGCHLD && handler == QK_SIG_DFL)) {
+            p->pending_signals &= ~(1ULL << sig);
+            continue;
+        }
+        if (handler == QK_SIG_DFL) {
+            p->pending_signals = 0;
+            kprintf("[signal] pid %d (%s): killed by signal %d (status %d)\n",
+                    p->pid, p->name, sig, 128 + sig);
+            proc_exit_current(128 + sig);
+        }
+        /* One handler frame at a time: a signal that arrives while a handler
+         * is active stays pending until sigreturn(). */
+        if (p->sig_frame != 0)
+            return;
+
+        struct sigframe f;
+        f.r15 = tf->r15;
+        f.r14 = tf->r14;
+        f.r13 = tf->r13;
+        f.r12 = tf->r12;
+        f.r11 = tf->r11;
+        f.r10 = tf->r10;
+        f.r9 = tf->r9;
+        f.r8 = tf->r8;
+        f.rdi = tf->rdi;
+        f.rsi = tf->rsi;
+        f.rbp = tf->rbp;
+        f.rbx = tf->rbx;
+        f.rdx = tf->rdx;
+        f.rcx = tf->rcx;
+        f.rax = tf->rax;
+        f.rip = tf->rip;
+        f.rflags = tf->rflags;
+        f.rsp = tf->rsp;
+        static const u8 stub[9] = {
+            0x48, 0xc7, 0xc0, 0x1f, 0x00, 0x00, 0x00, /* mov $31, %rax */
+            0x0f, 0x05                                /* syscall */
+        };
+        u64 frame_addr = 0;
+        u64 stub_addr = 0;
+        u64 ret_slot = 0;
+        int ok = 0;
+        if (tf->rsp > SIGFRAME_RESERVE && tf->rsp < USER_ADDR_LIMIT) {
+            frame_addr = (tf->rsp - SIGFRAME_RESERVE) & ~0xFULL;
+            stub_addr = frame_addr + SIGFRAME_STUB_OFF;
+            ret_slot = stub_addr + 24; /* %rsp == 8 (mod 16) at handler entry */
+            ok = copy_to_user(frame_addr, &f, sizeof(f)) == 0 &&
+                 copy_to_user(stub_addr, stub, sizeof(stub)) == 0 &&
+                 copy_to_user(ret_slot, &stub_addr, sizeof(stub_addr)) == 0;
+        }
+        if (!ok) {
+            p->pending_signals = 0;
+            kprintf("[signal] pid %d (%s): bad user stack for signal %d\n",
+                    p->pid, p->name, sig);
+            proc_exit_current(128 + sig);
+        }
+        p->pending_signals &= ~(1ULL << sig);
+        p->sig_frame = frame_addr;
+        tf->rip = handler;
+        tf->rdi = (u64)sig;
+        tf->rsp = ret_slot;
+        tf->rflags &= ~0x100ULL; /* no single-step inside the handler */
         return;
     }
-    int sig = 0;
-    for (int s = 1; s <= 31; s++) {
-        if (pend & (1ULL << s)) {
-            sig = s;
-            break;
-        }
-    }
-    p->pending_signals = 0;
-    kprintf("[signal] pid %d (%s): killed by signal %d (status %d)\n",
-            p->pid, p->name, sig, 128 + sig);
-    proc_exit_current(128 + sig);
 }
 
 void proc_exit_current(int status)
@@ -924,6 +1065,8 @@ int proc_wait(int pid, int *status)
             p->pml4_phys = 0;
             p->pml4 = NULL;
             p->pending_signals = 0;
+            memset(p->sig_handlers, 0, sizeof(p->sig_handlers));
+            p->sig_frame = 0;
             p->parent_pid = 0;
             memset(p->fds, 0, sizeof(p->fds));
             p->cwd = NULL;

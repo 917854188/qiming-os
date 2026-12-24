@@ -41,6 +41,8 @@
 #define QK_SYS_fchdir      27
 #define QK_SYS_waitpid     28
 #define QK_SYS_getdents64  29
+#define QK_SYS_sigaction   30
+#define QK_SYS_sigreturn   31
 
 /* Error numbers.  System calls return -errno in RAX when they fail. */
 #define QK_EPERM            1
@@ -112,9 +114,12 @@
 #define QK_S_IFCHR 0020000
 #define QK_S_IFIFO 0010000
 
-/* Signal numbers for kill().  There are no signal handlers yet: the default
- * action of every signal except SIGCHLD (ignored) is to terminate the process;
- * wait4() reports a signalled child as status == signal (not exit_code << 8). */
+/* Signal numbers for kill().  By default every signal except SIGCHLD
+ * (ignored) terminates the process; wait4() reports a signalled child as
+ * status == signal (not exit_code << 8).  A handler installed with
+ * sigaction() runs in user mode with the signal number as its argument and
+ * returns through sigreturn(); the interrupted system call may return
+ * -QK_EINTR (for example read() on the console after Ctrl-C). */
 #define QK_SIGHUP   1
 #define QK_SIGINT   2
 #define QK_SIGQUIT  3
@@ -126,10 +131,26 @@
 #define QK_SIGKILL  9
 #define QK_SIGUSR1 10
 #define QK_SIGSEGV 11
+#define QK_SIGUSR2 12
 #define QK_SIGPIPE 13
 #define QK_SIGALRM 14
 #define QK_SIGTERM 15
 #define QK_SIGCHLD 17
+
+/* sigaction() action: handler == QK_SIG_DFL (0) restores the default action,
+ * handler == QK_SIG_IGN (1) ignores the signal, anything else is the address
+ * of a `void handler(int sig)` function in the process's address space.
+ * sa_flags and sa_restorer are accepted and ignored (they read back as 0).
+ * Signals are delivered when returning to user mode; a signal that arrives
+ * while a handler is running stays pending until the handler returns. */
+#define QK_SIG_DFL 0UL
+#define QK_SIG_IGN 1UL
+
+struct qk_sigaction {
+    unsigned long sa_handler;
+    unsigned long sa_flags;
+    unsigned long sa_restorer;
+};
 
 struct qk_timespec {
     long tv_sec;

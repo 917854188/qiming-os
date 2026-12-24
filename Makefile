@@ -81,7 +81,8 @@ $(BUILD)/user/%.elf: $(BUILD)/user/%.o user/user.ld
 
 # Initrd contents: /sbin/init (the init ELF), /bin/hello (execve demo),
 # /bin/sigtest (signal/small-syscall check), /bin/heaptest (brk/mmap check),
-# /bin/devtest (/dev nodes and ioctl check) and /etc/motd.
+# /bin/devtest (/dev nodes and ioctl check), /bin/sighandler
+# (sigaction/sigreturn and Ctrl-C check) and /etc/motd.
 $(BUILD)/initrd/root/sbin/init: $(BUILD)/user/init.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
@@ -102,6 +103,10 @@ $(BUILD)/initrd/root/bin/devtest: $(BUILD)/user/devtest.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
 
+$(BUILD)/initrd/root/bin/sighandler: $(BUILD)/user/sighandler.elf
+	@mkdir -p $(dir $@)
+	cp $< $@
+
 $(BUILD)/initrd/root/etc/motd:
 	@mkdir -p $(dir $@)
 	printf 'QimingOS 0.1.0 -- hello from the ramfs\n' > $@
@@ -116,7 +121,7 @@ $(BUILD)/initrd/root/repo/pool/hello/hello-1.0.0-x86_64.qpk: tools/mkpkg.py $(BU
 	@mkdir -p $(dir $@)
 	$(PYTHON) tools/mkpkg.py $(BUILD)/initrd/root/repo hello 1.0.0 x86_64 "Example QimingOS package" $(BUILD)/user/hello.elf:usr/bin/qhello $(BUILD)/repo/hello.txt:usr/share/qhello.txt
 
-$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/bin/sigtest $(BUILD)/initrd/root/bin/heaptest $(BUILD)/initrd/root/bin/devtest $(BUILD)/initrd/root/etc/motd $(BUILD)/initrd/root/repo/pool/hello/hello-1.0.0-x86_64.qpk $(USERLAND_BINS)
+$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/bin/sigtest $(BUILD)/initrd/root/bin/heaptest $(BUILD)/initrd/root/bin/devtest $(BUILD)/initrd/root/bin/sighandler $(BUILD)/initrd/root/etc/motd $(BUILD)/initrd/root/repo/pool/hello/hello-1.0.0-x86_64.qpk $(USERLAND_BINS)
 	$(PYTHON) tools/mkinitrd.py $@ $(BUILD)/initrd/root
 
 ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)

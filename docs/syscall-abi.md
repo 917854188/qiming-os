@@ -5,7 +5,7 @@ that ring-3 userland and every distribution will program against. As of
 2026-12-25 the kernel implements `read`, `write`, `open`, `close`, `stat`,
 `fstat`, `lseek`, `openat`, `getcwd`, `chdir`, `getdents64`, `mkdir`,
 `unlink`, `exit`, `fork`, `execve`, `wait4`, `waitpid`, `getpid`, `kill`,
-`gettimeofday`, `fchdir`, `pipe`, `dup2`, `brk`, `mmap`, `munmap`, `ioctl`,
+`sigaction`, `sigreturn`, `gettimeofday`, `fchdir`, `pipe`, `dup2`, `brk`, `mmap`, `munmap`, `ioctl`,
 `nanosleep` and `sched_yield` for static ELF64
 programs (see the table); every other entry returns `-ENOSYS`. Once v0.1
 ships, the user-visible rules here (register convention, numbering, error
@@ -73,7 +73,7 @@ pipe descriptors) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 12 | `execve` | `execve(path, argv, envp)` | **implemented**: loads a static ELF64 image from the ramfs over the current process, builds a fresh address space and user stack carrying `[argc][argv...][NULL][envp NULL]`, and starts at the ELF entry point; `envp` is accepted and ignored (empty); returns `-ENOENT` if the file is missing, `-EINVAL` if it is not a loadable ELF64, `-ENOMEM` if image/stack pages cannot be allocated, `-E2BIG` if there are more than 32 arguments, an argument is longer than 127 bytes, or the new stack does not fit; on error the old image keeps running |
 | 13 | `wait4` | `wait4(pid, status, options, rusage)` | **implemented**: `pid` is `-1` (any child) or a specific child pid; `options` must be 0 and `rusage` may be NULL (ignored); blocks (yields) until a child exits, then reaps it and stores the POSIX wait status (int) at `status`: `(exit_code & 0xff) << 8` for a normal exit, the signal number for a child killed by a signal (e.g. 11 = SIGSEGV); `status` may be NULL; returns the reaped pid, `-ECHILD` if the caller has no matching child, `-EINVAL` for bad `pid`/`options`, `-EFAULT` if `status` cannot be written |
 | 14 | `getpid` | `getpid()` | **implemented** |
-| 15 | `kill` | `kill(pid, sig)` | **implemented**: `pid` must be a live process (positive; `<= 0` returns `-EINVAL`), `sig` is `0..31` (`QK_SIGHUP=1`..`QK_SIGCHLD=17`); `sig` 0 only probes existence and returns 0, otherwise the signal is queued on the target (`struct proc.pending_signals`); the signal takes effect when the target next returns to ring 3 from a syscall or takes a timer tick: the current v1 subset has no handlers, so `proc_check_signals()` terminates the process with wait status `128 + sig` (the kernel logs `[signal] pid N (name): killed by signal S`) and `SIGCHLD` (posted to the parent when a child exits) is ignored; returns 0, `-ESRCH` if no live process has that pid, `-EINVAL` for a bad signal number or pid |
+| 15 | `kill` | `kill(pid, sig)` | **implemented**: `pid` must be a live process (positive; `<= 0` returns `-EINVAL`), `sig` is `0..31` (`QK_SIGHUP=1`..`QK_SIGCHLD=17`); `sig` 0 only probes existence and returns 0, otherwise the signal is queued on the target (`struct proc.pending_signals`); the signal takes effect when the target next returns to ring 3 from a syscall or takes a timer tick: when the target next returns to ring 3 the signal is handled in `proc_check_signals()`: a handler installed with `sigaction()` is entered with the signal number in `RDI` (and returns through `sigreturn()`), `SIG_IGN` drops it, otherwise the default action terminates the process with wait status `128 + sig` (the kernel logs `[signal] pid N (name): killed by signal S`); `SIGCHLD` (posted to the parent when a child exits) is ignored by default; returns 0, `-ESRCH` if no live process has that pid, `-EINVAL` for a bad signal number or pid |
 | 16 | `ioctl` | `ioctl(fd, cmd, arg)` | **implemented**: only `TIOCGWINSZ` (`0x5413`) on the console (`fd` 0/1/2 console descriptors) or a descriptor open on `/dev/tty`, `/dev/console`, `/dev/tty0`, `/dev/ttyS0` or `/dev/kbd0`: fills `struct qk_winsize` (`ws_row=25`, `ws_col=80`, `ws_xpixel=0`, `ws_ypixel=0`) at `arg`, returning 0; `-EFAULT` on a bad `arg`; any other request or descriptor returns `-ENOTTY` (`25`) |
 | 17 | `dup2` | `dup2(oldfd, newfd)` | **implemented**: makes `newfd` refer to the same open file description as `oldfd` (file, console or pipe; a pipe reference is retained), closing whatever `newfd` referred to before; if `oldfd == newfd` and it is valid nothing changes; returns `newfd`; `-EBADF` for an invalid `oldfd` or an out-of-range `newfd`, `-EINVAL` if `newfd` is negative |
 | 18 | `pipe` | `pipe(fds)` | **implemented**: creates a pipe with a 4 KiB buffer and returns two descriptors through the `int fds[2]` user array: `fds[0]` is the read end, `fds[1]` the write end (both read/write capable on the underlying description, but only the respective operation is valid); `-EMFILE` if the process has fewer than two free fds, `-EFAULT` if `fds` cannot be written, `-ENOMEM` if the pipe table is full; pipe data is a kernel buffer shared by all duplicated/inherited descriptors, so `fork` children inherit the pipe ends and closing the last write end makes readers see EOF |
@@ -87,9 +87,11 @@ pipe descriptors) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 26 | `openat` | `openat(dirfd, path, flags, mode)` | **implemented**: `dirfd` is `AT_FDCWD` (`-100`, meaning the current directory) or an fd open on a directory, in which case a relative path is resolved against that directory; absolute paths ignore `dirfd`; otherwise identical to `open` |
 | 27 | `fchdir` | `fchdir(fd)` | **implemented**: `fd` must be open on a directory (open with `open` and `O_RDONLY`); sets the process's current directory to that directory, like `chdir`; `-EBADF` for a bad fd, `-ENOTDIR` for a console, pipe, file or non-directory fd |
 | 28 | `waitpid` | `waitpid(pid, status, options)` | **implemented**: convenience alias of `wait4(pid, status, options, NULL)` with the same semantics |
-| 29 | `getdents64` | `getdents64(fd, buf, len)` | **implemented**: `fd` must be an open directory; fills `buf` with packed `struct qk_dirent64` records (`u64 d_ino`, `i64 d_off`, `u16 d_reclen`, `u8 d_type`, NUL-terminated `d_name`, header 19 bytes, `d_reclen` padded to 8-byte alignment, `d_type` is `DT_DIR=4` or `DT_REG=8`, `d_ino` is an inode-like number derived from the node address); each call returns as many whole records as fit in `len` and advances the directory position, returning 0 when the directory is exhausted; returns `-EBADF` for a bad or non-directory fd, `-EINVAL` if `len` is smaller than one record, `-EFAULT` on a bad buffer |
+| 29 | `getdents64` | `getdents64(fd, buf, len)` | **implemented**: `fd` must be an open directory; fills `buf` with packed `struct qk_dirent64` records (`u64 d_ino`, `i64 d_off`, `u16 d_reclen`, `u8 d_type`, NUL-terminated `d_name`, header 19 bytes, `d_reclen` padded to 8-byte alignment, `d_type` is `DT_DIR=4`, `DT_REG=8` or `DT_CHR=2`, `d_ino` is an inode-like number derived from the node address); each call returns as many whole records as fit in `len` and advances the directory position, returning 0 when the directory is exhausted; returns `-EBADF` for a bad or non-directory fd, `-EINVAL` if `len` is smaller than one record, `-EFAULT` on a bad buffer |
+| 30 | `sigaction` | `sigaction(sig, act, old)` | **implemented**: `sig` is `1..31` except `SIGKILL` (`9`); `act` may be NULL to only query, `old` may be NULL; `struct qk_sigaction { u64 sa_handler; u64 sa_flags; u64 sa_restorer; }`; `sa_handler` is `QK_SIG_DFL` (`0`, default action), `QK_SIG_IGN` (`1`, ignore) or a user function address in `[0x400000, 2^47)` (`void handler(int sig)`); `sa_flags`/`sa_restorer` are accepted and read back as 0; handlers are inherited across `fork` and reset to `SIG_DFL` by `execve`; returns 0, `-EINVAL` for a bad signal or handler address, `-EFAULT` on a bad pointer |
+| 31 | `sigreturn` | `sigreturn()` | **implemented**: restores the user register context saved when a handler was entered (the kernel places a frame and a `mov $31,%rax; syscall` trampoline on the user stack; `RAX` is restored to its pre-handler value, so `sigreturn` returns that value); returns `-EINVAL` outside a handler, `-EFAULT` on an unmapped frame |
 
-Reserved ranges: numbers `30..63` are kept free for early fixes before v0.1;
+Reserved ranges: numbers `32..63` are kept free for early fixes before v0.1;
 `256+` are for future extensions. New syscalls always take the next unused
 number and must be documented here in the same PR.
 
@@ -167,12 +169,13 @@ number and must be documented here in the same PR.
 - The embedded kernel programs (`user/init.c` → `/sbin/init`, `user/hello.c` →
   `/bin/hello`, `user/sigtest.c` → `/bin/sigtest` signal/small-syscall checks,
   `user/heaptest.c` → `/bin/heaptest` brk/mmap/munmap checks,
-  `user/devtest.c` → `/bin/devtest` `/dev` and `ioctl` checks, `user/fault.c`
-  crash demo) are linked with `user/user.ld` and embedded in
+  `user/devtest.c` → `/bin/devtest` `/dev` and `ioctl` checks,
+  `user/sighandler.c` → `/bin/sighandler` `sigaction`/Ctrl-C checks,
+  `user/fault.c` crash demo) are linked with `user/user.ld` and embedded in
   the kernel image by `kernel/userprog.asm`; `make` produces
   `build/user/init.elf`, `build/user/hello.elf`, `build/user/sigtest.elf`,
-  `build/user/heaptest.elf`, `build/user/devtest.elf` and
-  `build/user/fault.elf`.
+  `build/user/heaptest.elf`, `build/user/devtest.elf`,
+  `build/user/sighandler.elf` and `build/user/fault.elf`.
   The full userland — `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`,
   `touch`, `head` (`-n` lines, `-c` bytes), `wc`, `grep`, `sleep`, `qpm` and a
   tiny freestanding C library — lives in the separate repository
@@ -188,15 +191,30 @@ number and must be documented here in the same PR.
   ws_row, ws_col, ws_xpixel, ws_ypixel; }`, the memory protection and mapping flags
   (`QK_PROT_NONE=0`, `QK_PROT_READ=1`, `QK_PROT_WRITE=2`, `QK_MAP_SHARED=0x01`,
   `QK_MAP_PRIVATE=0x02`, `QK_MAP_FIXED=0x10`, `QK_MAP_ANONYMOUS=0x20`), the
-  signal numbers (`QK_SIGHUP=1` .. `QK_SIGCHLD=17`) and
-  `struct qk_timeval { long tv_sec; long tv_usec; }`. The full device and
-  signal constants are defined in `include/uapi/qiming/syscall.h`.
-- **Signals (subset)**: `kill(pid, sig)` queues a signal on a live process;
-  the default action for every signal is termination with wait status
-  `128 + sig` (the kernel logs `[signal] pid N (name): killed by signal S`),
-  `SIGCHLD` (queued on the parent when a child exits) is ignored, and there
-  is no handler mechanism yet. Signals are checked on syscall return to
-  ring 3 and on the timer tick, so a spinning user process still takes them.
+  signal numbers (`QK_SIGHUP=1` .. `QK_SIGCHLD=17`, including `QK_SIGUSR1=10`
+  and `QK_SIGUSR2=12`), `QK_SIG_DFL`/`QK_SIG_IGN`,
+  `struct qk_sigaction` and `struct qk_timeval { long tv_sec; long tv_usec; }`.
+  The full device and signal constants are defined in
+  `include/uapi/qiming/syscall.h`.
+- **Signals**: `kill(pid, sig)` queues a signal on a live process. Before
+  returning to ring 3 (syscall return and timer tick) the kernel checks the
+  pending mask: a handler installed with `sigaction(sig, act, old)` runs in
+  user mode with the signal number in `RDI`; the kernel pushes a saved
+  context frame and a `sigreturn` trampoline on the user stack, and
+  `sigreturn()` restores the interrupted registers, including `RAX` (which
+  is `-EINTR` for `read()` interrupted by Ctrl-C). `QK_SIG_IGN` drops the
+  signal; any other signal without a handler terminates the process with
+  wait status `128 + sig` (the kernel logs
+  `[signal] pid N (name): killed by signal S`); `SIGCHLD` (queued on the
+  parent when a child exits) is ignored by default. Only one handler frame
+  is active at a time: a signal that arrives while a handler runs stays
+  pending until `sigreturn()`. Ctrl-C on the console (`0x03`) echoes `^C` and
+  queues `SIGINT` on the process reading the console: `read()` returns
+  `-EINTR` and the handler runs (the kernel shell discards the line; the
+  userland `sh` ignores `SIGINT` itself so interactive shells survive and
+  child commands still die with status 130). Faults in ring 3 (`#PF`, `#GP`,
+  `#UD`, `#DE`, `#BP`, `#OF`) act like an unhandled signal: the default
+  action kills only the offending process with status `128 + signal`.
 
 ## User-visible ABI headers
 

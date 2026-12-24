@@ -20,9 +20,10 @@ kernel and its distributions follow.
   pipe demo in `/sbin/init`), a block layer (ramdisk `ram0`, ATA PIO `ata0`
   and `ata1`), a persistent **QFS1** filesystem on the second IDE disk
   (`build/data.img`, mounted at `/disk` — files survive a reboot) with the
-  `mkdir`/`unlink` syscalls, signal delivery (`kill` with the default
-  terminate action, `SIGCHLD` on child exit; `gettimeofday`, `fchdir`,
-  `waitpid`), a heap (`brk`) and anonymous private `mmap`/`munmap`
+  `mkdir`/`unlink` syscalls, signal delivery (`kill`, `SIGCHLD` on child
+  exit; `gettimeofday`, `fchdir`, `waitpid`), signal handlers (`sigaction`
+  with `SIG_DFL`/`SIG_IGN`/user handlers, `sigreturn`, `SIGINT` from Ctrl-C
+  in console reads returning `-EINTR`), a heap (`brk`) and anonymous private `mmap`/`munmap`
   mappings for user processes, `/dev` character-device nodes (`/dev/null`,
   `/dev/zero`, console aliases and `/dev/mem`) with the `ioctl` syscall
   (`TIOCGWINSZ`), and userland programs from the separate
@@ -45,8 +46,9 @@ kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
 user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
             hello.c (/bin/hello, loaded by execve), sigtest.c (/bin/sigtest,
             signal/small-syscall checks), heaptest.c (/bin/heaptest, brk/mmap
-            checks), devtest.c (/bin/devtest, /dev and ioctl checks), fault.c
-            (crash demo) with their linker script
+            checks), devtest.c (/bin/devtest, /dev and ioctl checks),
+            sighandler.c (/bin/sighandler, signal handler and Ctrl-C checks),
+            fault.c (crash demo) with their linker script
 include/uapi/qiming/  public user/kernel ABI headers
 tools/      mkimage.py (disk image builder), mkinitrd.py (ramfs builder),
             mkfs.py (QFS1 data disk image), mkpkg.py (`.qpk` package and
@@ -100,8 +102,9 @@ and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`,
 `/bin/grep`, `/bin/sleep` and `/bin/qpm` into the initrd; the shell command
 `run /bin/sh` then starts the ring-3 shell. The embedded `/bin/heaptest` (no
 userland checkout needed) exercises `brk`, `mmap` and `munmap` from ring 3:
-run `run /bin/heaptest` in the shell, and `/bin/devtest` checks the `/dev`
-character devices and `ioctl` (`run /bin/devtest`). The initrd also carries the `/repo`
+run `run /bin/heaptest` in the shell, `/bin/devtest` checks the `/dev`
+character devices and `ioctl` (`run /bin/devtest`), and `/bin/sighandler`
+exercises `sigaction` handlers and Ctrl-C (`run /bin/sighandler`). The initrd also carries the `/repo`
 demo repository; `run /bin/qpm install hello` installs `/usr/bin/qhello` and
 `/usr/share/qhello.txt` into the ramfs. The
 kernel still runs its own serial shell for debugging and tests.

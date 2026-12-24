@@ -575,6 +575,11 @@ void shell_task(void)
         for (;;) {
             char c;
             input_wait(&c);
+            if (c == 0x03) { /* Ctrl-C: discard the line and reprompt */
+                kprintf("^C\n");
+                len = 0;
+                break;
+            }
             if (c == '\n') {
                 kprintf("\n");
                 line[len] = '\0';
