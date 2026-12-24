@@ -3,8 +3,9 @@
 Status: **draft; a subset is implemented.** This file defines the contract
 that ring-3 userland and every distribution will program against. As of
 2026-12-25 the kernel implements `read`, `write`, `open`, `close`, `stat`,
-`fstat`, `lseek`, `openat`, `getcwd`, `chdir`, `getdents64`, `exit`, `fork`,
-`execve`, `wait4`, `getpid`, `nanosleep` and `sched_yield` for static ELF64
+`fstat`, `lseek`, `openat`, `getcwd`, `chdir`, `getdents64`, `mkdir`,
+`unlink`, `exit`, `fork`, `execve`, `wait4`, `waitpid`, `getpid`, `kill`,
+`gettimeofday`, `fchdir`, `pipe`, `dup2`, `nanosleep` and `sched_yield` for static ELF64
 programs (see the table); every other entry returns `-ENOSYS`. Once v0.1
 ships, the user-visible rules here (register convention, numbering, error
 encoding) become stable: numbers are only ever added, never reused or changed;
@@ -71,7 +72,7 @@ pipe descriptors) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 12 | `execve` | `execve(path, argv, envp)` | **implemented**: loads a static ELF64 image from the ramfs over the current process, builds a fresh address space and user stack carrying `[argc][argv...][NULL][envp NULL]`, and starts at the ELF entry point; `envp` is accepted and ignored (empty); returns `-ENOENT` if the file is missing, `-EINVAL` if it is not a loadable ELF64, `-ENOMEM` if image/stack pages cannot be allocated, `-E2BIG` if there are more than 32 arguments, an argument is longer than 127 bytes, or the new stack does not fit; on error the old image keeps running |
 | 13 | `wait4` | `wait4(pid, status, options, rusage)` | **implemented**: `pid` is `-1` (any child) or a specific child pid; `options` must be 0 and `rusage` may be NULL (ignored); blocks (yields) until a child exits, then reaps it and stores the POSIX wait status (int) at `status`: `(exit_code & 0xff) << 8` for a normal exit, the signal number for a child killed by a signal (e.g. 11 = SIGSEGV); `status` may be NULL; returns the reaped pid, `-ECHILD` if the caller has no matching child, `-EINVAL` for bad `pid`/`options`, `-EFAULT` if `status` cannot be written |
 | 14 | `getpid` | `getpid()` | **implemented** |
-| 15 | `kill` | `kill(pid, sig)` | basic signals only at first |
+| 15 | `kill` | `kill(pid, sig)` | **implemented**: `pid` must be a live process (positive; `<= 0` returns `-EINVAL`), `sig` is `0..31` (`QK_SIGHUP=1`..`QK_SIGCHLD=17`); `sig` 0 only probes existence and returns 0, otherwise the signal is queued on the target (`struct proc.pending_signals`); the signal takes effect when the target next returns to ring 3 from a syscall or takes a timer tick: the current v1 subset has no handlers, so `proc_check_signals()` terminates the process with wait status `128 + sig` (the kernel logs `[signal] pid N (name): killed by signal S`) and `SIGCHLD` (posted to the parent when a child exits) is ignored; returns 0, `-ESRCH` if no live process has that pid, `-EINVAL` for a bad signal number or pid |
 | 16 | `ioctl` | `ioctl(fd, cmd, arg)` | device-specific, see UAPI headers |
 | 17 | `dup2` | `dup2(oldfd, newfd)` | **implemented**: makes `newfd` refer to the same open file description as `oldfd` (file, console or pipe; a pipe reference is retained), closing whatever `newfd` referred to before; if `oldfd == newfd` and it is valid nothing changes; returns `newfd`; `-EBADF` for an invalid `oldfd` or an out-of-range `newfd`, `-EINVAL` if `newfd` is negative |
 | 18 | `pipe` | `pipe(fds)` | **implemented**: creates a pipe with a 4 KiB buffer and returns two descriptors through the `int fds[2]` user array: `fds[0]` is the read end, `fds[1]` the write end (both read/write capable on the underlying description, but only the respective operation is valid); `-EMFILE` if the process has fewer than two free fds, `-EFAULT` if `fds` cannot be written, `-ENOMEM` if the pipe table is full; pipe data is a kernel buffer shared by all duplicated/inherited descriptors, so `fork` children inherit the pipe ends and closing the last write end makes readers see EOF |
@@ -79,12 +80,12 @@ pipe descriptors) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 20 | `chdir` | `chdir(path)` | **implemented**: changes the process's current directory (path relative to the current directory, `/` absolute); the directory is pinned by the VFS node, so removing it is not required; `-ENOENT`, `-ENOTDIR` if not a directory, `-EACCES` if not searchable (not enforced yet), `-EFAULT` on a bad path |
 | 21 | `mkdir` | `mkdir(path, mode)` | **implemented**: creates a directory in the ramfs (`mode` is ignored, directories are implicit in the VFS paths); a relative path resolves against the current directory; `-EEXIST` if the path already exists, `-EINVAL` if the parent is not a directory, `-ENOENT` if the parent is missing, `-EROFS` when the parent is on the QFS disk (only files can be created there), `-ENOSPC`/`-ENOMEM` if the ramfs cannot hold it, `-ENAMETOOLONG`, `-EFAULT` on a bad path |
 | 22 | `unlink` | `unlink(path)` | **implemented**: removes a file from the ramfs or the QFS disk (`mkdir` does not create QFS directories; QFS entries are files only); the file's storage is freed immediately (`unlink` on a QFS file clears the entry, returns the data blocks to the free map and updates the on-disk table), but a descriptor already open on the file keeps working on the detached node until it is closed; directories are refused with `-EISDIR`; `-ENOENT` if missing, `-EFAULT`/`-ENAMETOOLONG` on path errors, `-EIO` if the disk write fails |
-| 23 | `gettimeofday` | `gettimeofday(tv, tz)` | `tz` unused, may be NULL |
+| 23 | `gettimeofday` | `gettimeofday(tv, tz)` | **implemented**: writes `struct qk_timeval` (`long tv_sec`, `long tv_usec`) sampled from the 100 Hz PIT (`tv_usec` is a multiple of 10000); `tz` is ignored and may be NULL; `tv` NULL returns 0 without writing; `-EFAULT` on a bad `tv` |
 | 24 | `nanosleep` | `nanosleep(req, rem)` | **implemented**: `req` is `struct qk_timespec` (nanoseconds rounded up to the 10 ms kernel tick); negative fields or `tv_nsec >= 1e9` return `-EINVAL`; `rem` is ignored; sleeping happens with interrupts enabled |
 | 25 | `sched_yield` | `sched_yield()` | **implemented**: yields the current process's time slice |
 | 26 | `openat` | `openat(dirfd, path, flags, mode)` | **implemented**: `dirfd` is `AT_FDCWD` (`-100`, meaning the current directory) or an fd open on a directory, in which case a relative path is resolved against that directory; absolute paths ignore `dirfd`; otherwise identical to `open` |
-| 27 | `fchdir` | `fchdir(fd)` | *planned* |
-| 28 | `waitpid` | `waitpid(pid, status, options)` | convenience alias of `wait4`; *planned* |
+| 27 | `fchdir` | `fchdir(fd)` | **implemented**: `fd` must be open on a directory (open with `open` and `O_RDONLY`); sets the process's current directory to that directory, like `chdir`; `-EBADF` for a bad fd, `-ENOTDIR` for a console, pipe, file or non-directory fd |
+| 28 | `waitpid` | `waitpid(pid, status, options)` | **implemented**: convenience alias of `wait4(pid, status, options, NULL)` with the same semantics |
 | 29 | `getdents64` | `getdents64(fd, buf, len)` | **implemented**: `fd` must be an open directory; fills `buf` with packed `struct qk_dirent64` records (`u64 d_ino`, `i64 d_off`, `u16 d_reclen`, `u8 d_type`, NUL-terminated `d_name`, header 19 bytes, `d_reclen` padded to 8-byte alignment, `d_type` is `DT_DIR=4` or `DT_REG=8`, `d_ino` is an inode-like number derived from the node address); each call returns as many whole records as fit in `len` and advances the directory position, returning 0 when the directory is exhausted; returns `-EBADF` for a bad or non-directory fd, `-EINVAL` if `len` is smaller than one record, `-EFAULT` on a bad buffer |
 
 Reserved ranges: numbers `30..63` are kept free for early fixes before v0.1;
@@ -153,11 +154,13 @@ number and must be documented here in the same PR.
   for it. A path without a leading `/` in `execve` is resolved against the
   current directory.
 - The embedded kernel programs (`user/init.c` → `/sbin/init`, `user/hello.c` →
-  `/bin/hello`, `user/fault.c` crash demo) are linked with `user/user.ld` and
-  embedded in the kernel image by `kernel/userprog.asm`; `make` produces
-  `build/user/init.elf`, `build/user/hello.elf` and `build/user/fault.elf`.
-  The full userland — `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir` and a tiny
-  freestanding C library — lives in the separate repository
+  `/bin/hello`, `user/sigtest.c` → `/bin/sigtest` signal/small-syscall checks,
+  `user/fault.c` crash demo) are linked with `user/user.ld` and embedded in
+  the kernel image by `kernel/userprog.asm`; `make` produces
+  `build/user/init.elf`, `build/user/hello.elf`, `build/user/sigtest.elf` and
+  `build/user/fault.elf`.
+  The full userland — `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill` and a
+  tiny freestanding C library — lives in the separate repository
   [qiming-userland](https://github.com/917854188/qiming-userland) and is
   packed into the initrd by `make USERLAND_DIR=../qiming-userland` (the
   default `USERLAND_DIR`); `make` skips it and uses only the embedded
@@ -165,7 +168,14 @@ number and must be documented here in the same PR.
 - `include/uapi/qiming/syscall.h` also defines the shared file structures:
   `struct qk_stat { u64 st_size; u32 st_mode; u32 st_pad; }`, the directory
   entry `struct qk_dirent64`, `QK_AT_FDCWD = -100`, `QK_SEEK_*`,
-  `QK_DT_*` and `QK_S_IF*` constants.
+  `QK_DT_*` and `QK_S_IF*` constants, the signal numbers (`QK_SIGHUP=1`
+  .. `QK_SIGCHLD=17`) and `struct qk_timeval { long tv_sec; long tv_usec; }`.
+- **Signals (subset)**: `kill(pid, sig)` queues a signal on a live process;
+  the default action for every signal is termination with wait status
+  `128 + sig` (the kernel logs `[signal] pid N (name): killed by signal S`),
+  `SIGCHLD` (queued on the parent when a child exits) is ignored, and there
+  is no handler mechanism yet. Signals are checked on syscall return to
+  ring 3 and on the timer tick, so a spinning user process still takes them.
 
 ## User-visible ABI headers
 

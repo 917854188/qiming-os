@@ -167,9 +167,8 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(9 files" in boot or "(7 files" in boot
-                   or "(3 files" in boot), boot)
-        has_userland = "(9 files" in boot or "(7 files" in boot
+              and ("(11 files" in boot or "(4 files" in boot), boot)
+        has_userland = "(11 files" in boot
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
               and "ata0 (" in boot, boot)
@@ -590,6 +589,34 @@ def main():
                   and "run: pid 73 exited with status 1" in out, out)
         else:
             print("---- qiming-userland programs not in the initrd; skipping ----")
+
+        # Signals and the small v1 syscalls: /bin/sigtest is embedded in the
+        # initrd; it kills children, reaps them, checks fchdir and
+        # gettimeofday. The kernel's `[signal]` lines show the signal path in
+        # proc_check_signals(). Pid accounting: the last pid used above is 73
+        # (with userland), so sigtest is 74 and its three forked children take
+        # 75..77 (77 is reaped normally and prints no [signal] line).
+        sig_pid = 74 if has_userland else 14
+        out = s.command("run /bin/sigtest", timeout=20.0)
+        print("---- sigtest output ----")
+        print(out)
+        print("------------------------")
+        check("sigtest: kernel kills a spinning child with SIGTERM",
+              "[signal] pid %d (sigtest): killed by signal 15 (status 143)"
+              % (sig_pid + 1) in out, out)
+        check("sigtest: kernel kills a self-signalling child with SIGUSR1",
+              "[signal] pid %d (sigtest): killed by signal 10 (status 138)"
+              % (sig_pid + 2) in out, out)
+        check("sigtest: all signal and small-syscall checks pass",
+              "sigtest: 6 passed, 0 failed" in out
+              and "sigtest: FAIL" not in out
+              and "run: pid %d exited with status 0" % sig_pid in out, out)
+
+        if has_userland:
+            out = s.command("run /bin/kill 9999", timeout=15.0)
+            check("kill: the userland kill utility reports ESRCH for a missing pid",
+                  "kill: 9999: no such process" in out
+                  and "run: pid %d exited with status 1" % (sig_pid + 4) in out, out)
 
         # Final test: deliberate panic prints a diagnostic and halts the CPU.
         start = s.cursor

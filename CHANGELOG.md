@@ -127,6 +127,20 @@ All notable user-visible changes are recorded here. The format follows
   `mkdir` (using `unlink`/`mkdir`), packed as `/bin/rm` and `/bin/mkdir`.
   Files under `/disk` survive a reboot; the test suite checks it with a
   second QEMU session on the same data image.
+- Signals and small syscalls (M2 slice 1.7): `kill(pid, sig)` queues a signal
+  on another process (`pending_signals` in `struct proc`); signals take effect
+  on the way back to ring 3 from a syscall (`syscall_dispatch`) or on the timer
+  tick (`isr_dispatch`), where `proc_check_signals()` terminates the process
+  with wait status `128 + signal` and prints `[signal] pid N (name): killed by
+  signal S (status 128+S)`; exiting children post `SIGCHLD` to their parent
+  (currently ignored); the default action is termination (no handlers yet),
+  `kill(pid, 0)` probes for a live process (UAPI: `QK_SIGHUP`..`QK_SIGCHLD`,
+  `struct qk_timeval`). New syscalls `gettimeofday` (wall-clock sample from the
+  100 Hz PIT), `fchdir` (directory fd becomes the cwd) and `waitpid` (alias of
+  `wait4`); new embedded program `/bin/sigtest` (`user/sigtest.c`: checks
+  SIGTERM/SIGUSR1 kills, `waitpid` status 1792, `-ESRCH` and signal-0 probes,
+  `fchdir` to `/etc`, `gettimeofday`); new `qiming-userland` program `kill`
+  (`kill [-SIGNAL] PID...`, `--list`) and `qk_strerror` now knows `ESRCH`.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -136,18 +150,20 @@ All notable user-visible changes are recorded here. The format follows
   because init now forks three children), the ramfs (`ls /`, `cat /etc/motd`),
   the block layer (`lsblk`, `blkread ata0 64 1`), the fault-isolation demo
   (`runfault` -> status 139, shell alive), the QFS data disk (`ls /disk`,
-  `run /bin/sh -c` writes/reads/`ls`/`mkdir`/`rm` under `/disk`, `mkfs` on a
-  fresh `ata2` device, and persistence across a reboot — the second QEMU
-  session reads back the file written in the first) and — when the userland
-  is packed — the `run`/`sh` scenarios described above plus pipe/redirection
-  scenarios (`echo | cat`, `echo > file` + `cat`, `>>` append and `<` input
-  redirection, a three-stage pipeline, last-stage exit status); defaults to
-  `-m 2048M` (115 checks; `QEMU_MEM=1536M` gives 114, `QEMU_MEM=1024M` gives
-  113), and CI runs the 2048M and 1536M matrices.
-- Initrd contents: `/sbin/init`, `/bin/hello`, `/etc/motd` plus `/bin/sh`,
-  `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir` when
-  `qiming-userland` is present (9 files; the boot log reports
-  `ramfs mounted at / (9 files, ...)`, or 3 without the userland checkout).
+  `run /bin/sh -c` writes/reads/`ls`/`rm`/`mkdir` under `/disk`, and
+  persistence across a reboot — the second QEMU session reads back the files
+  written in the first), the signal/small-syscall
+  checks (`run /bin/sigtest`: kernel `[signal]` lines for SIGTERM/SIGUSR1 and
+  the 6 program checks) and — when the userland is packed — the `run`/`sh`
+  scenarios described above plus pipe/redirection scenarios (`echo | cat`,
+  `echo > file` + `cat`, `>>` append and `<` input redirection, a three-stage
+  pipeline, last-stage exit status) and the `kill` utility reporting `ESRCH`;
+  defaults to `-m 2048M` (119 checks; `QEMU_MEM=1536M` gives 118,
+  `QEMU_MEM=1024M` gives 117), and CI runs the 2048M and 1536M matrices.
+- Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/etc/motd` plus
+  `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir` and
+  `/bin/kill` when `qiming-userland` is present (11 files; the boot log reports
+  `ramfs mounted at / (11 files, ...)`, or 4 without the userland checkout).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `tools/mkfs.py` QFS1 data disk image builder,
   `scripts/test.py` headless QEMU test suite,
@@ -215,7 +231,7 @@ All notable user-visible changes are recorded here. The format follows
   only the file's `size` bytes).
 - `scripts/test.py`: two truncation checks compared against literal
   backslash-`r`-backslash-`n` instead of CRLF; the ramfs boot check now
-  accepts 3, 7 or 9 files so the QFS boot checks run in every configuration.
+  accepts 4 or 11 files so the QFS boot checks run in every configuration.
 
 ### Notes
 

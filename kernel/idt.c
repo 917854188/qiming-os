@@ -155,6 +155,10 @@ void isr_dispatch(trap_frame_t *tf)
         u32 irq = (u32)(v - IRQ_BASE);
         if (irq == 0) {
             pit_irq();
+            /* A process spinning in ring 3 (no syscalls) still takes queued
+             * signals on the timer tick. */
+            if ((tf->cs & 3) == 3)
+                proc_check_signals();
         } else if (irq == 1) {
             keyboard_irq();
         }

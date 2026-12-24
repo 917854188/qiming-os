@@ -10,6 +10,7 @@
 #include "string.h"
 #include "vfs.h"
 #include "pipe.h"
+#include "printf.h"
 #include <qiming/syscall.h>
 
 #define MAX_PROCS 16
@@ -31,6 +32,7 @@ struct proc {
     u64 *pml4;     /* PML4 virtual address (kernel physmap) */
     volatile int exited;
     int exit_code;
+    u64 pending_signals; /* bit mask of queued signals (bit = signal number) */
     char name[24];
     struct qk_file fds[PROC_MAX_FDS];
     struct vfs_node *cwd;
@@ -247,6 +249,7 @@ static int spawn_image_argv(const u8 *image, u64 size, const char *name,
     procs[idx].pml4 = pml4;
     procs[idx].exited = 0;
     procs[idx].exit_code = 0;
+    procs[idx].pending_signals = 0;
     init_console_fds(&procs[idx]);
     procs[idx].cwd = vfs_root();
     strncpy(procs[idx].name, name, sizeof(procs[idx].name) - 1);
@@ -355,6 +358,7 @@ int proc_fork(const trap_frame_t *tf)
     procs[idx].pml4 = child;
     procs[idx].exited = 0;
     procs[idx].exit_code = 0;
+    procs[idx].pending_signals = 0;
     strncpy(procs[idx].name, parent->name, sizeof(procs[idx].name) - 1);
     procs[idx].name[sizeof(procs[idx].name) - 1] = '\0';
     /* The child inherits the open file table and current directory; offsets
@@ -519,6 +523,7 @@ int proc_wait4(int pid, int *raw_status)
                 procs[i].pml4_phys = 0;
                 procs[i].pml4 = NULL;
                 procs[i].parent_pid = 0;
+                procs[i].pending_signals = 0;
                 memset(procs[i].fds, 0, sizeof(procs[i].fds));
                 procs[i].cwd = NULL;
                 if (raw_status)
@@ -559,12 +564,66 @@ const char *proc_current_name(void)
     return p ? p->name : "kernel";
 }
 
+int proc_kill(int pid, int sig)
+{
+    if (pid <= 0 || sig < 0 || sig > 31)
+        return -QK_EINVAL;
+
+    u64 flags = irq_save();
+    for (int i = 0; i < MAX_PROCS; i++) {
+        if (!procs[i].used || procs[i].pid != pid || procs[i].exited)
+            continue;
+        if (sig != 0)
+            procs[i].pending_signals |= 1ULL << sig;
+        irq_restore(flags);
+        return 0;
+    }
+    irq_restore(flags);
+    return -QK_ESRCH;
+}
+
+void proc_check_signals(void)
+{
+    struct proc *p = proc_current();
+    if (!p || !p->pending_signals)
+        return;
+
+    u64 pend = p->pending_signals;
+    /* There are no signal handlers: SIGCHLD is simply ignored. */
+    pend &= ~(1ULL << QK_SIGCHLD);
+    if (!pend) {
+        p->pending_signals = 0;
+        return;
+    }
+    int sig = 0;
+    for (int s = 1; s <= 31; s++) {
+        if (pend & (1ULL << s)) {
+            sig = s;
+            break;
+        }
+    }
+    p->pending_signals = 0;
+    kprintf("[signal] pid %d (%s): killed by signal %d (status %d)\n",
+            p->pid, p->name, sig, 128 + sig);
+    proc_exit_current(128 + sig);
+}
+
 void proc_exit_current(int status)
 {
     struct proc *p = proc_current();
     if (p) {
         p->exit_code = status;
         p->exited = 1;
+        /* Queue SIGCHLD on the parent (ignored by default, but the bit is
+         * tracked if handlers are added later). */
+        if (p->parent_pid > 0) {
+            for (int i = 0; i < MAX_PROCS; i++) {
+                if (procs[i].used && procs[i].pid == p->parent_pid && !procs[i].exited) {
+                    procs[i].pending_signals |= 1ULL << QK_SIGCHLD;
+                    break;
+                }
+            }
+        }
         /* Release open files (and pipe end references) at exit time so that
          * a reader sees EOF even before the parent reaps the zombie. */
         release_fds(p);
@@ -593,6 +652,8 @@ int proc_wait(int pid, int *status)
             p->used = 0;
             p->pml4_phys = 0;
             p->pml4 = NULL;
+            p->pending_signals = 0;
+            p->parent_pid = 0;
             memset(p->fds, 0, sizeof(p->fds));
             p->cwd = NULL;
             if (status)

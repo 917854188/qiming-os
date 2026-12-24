@@ -20,10 +20,12 @@ kernel and its distributions follow.
   pipe demo in `/sbin/init`), a block layer (ramdisk `ram0`, ATA PIO `ata0`
   and `ata1`), a persistent **QFS1** filesystem on the second IDE disk
   (`build/data.img`, mounted at `/disk` — files survive a reboot) with the
-  `mkdir`/`unlink` syscalls, and userland programs from the separate
+  `mkdir`/`unlink` syscalls, signal delivery (`kill` with the default
+  terminate action, `SIGCHLD` on child exit; `gettimeofday`, `fchdir`,
+  `waitpid`), and userland programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
-  `rm`, `mkdir`, packed into the initrd as `/bin/*`) work today
+  `rm`, `mkdir`, `kill`, packed into the initrd as `/bin/*`) work today
   (v0.1 not released yet)
 
 ## Repository layout
@@ -35,8 +37,9 @@ kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO),
             SYSCALL entry, self-tests
 user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
-            hello.c (/bin/hello, loaded by execve), fault.c (crash demo) with
-            their linker script
+            hello.c (/bin/hello, loaded by execve), sigtest.c (/bin/sigtest,
+            signal/small-syscall checks), fault.c (crash demo) with their
+            linker script
 include/uapi/qiming/  public user/kernel ABI headers
 tools/      mkimage.py (disk image builder), mkinitrd.py (ramfs builder),
             mkfs.py (QFS1 data disk image), setup-server.sh (dev box setup)
@@ -65,7 +68,7 @@ Documentation:
 
 - [docs/architecture.md](docs/architecture.md) — design overview
 - [docs/boot-protocol.md](docs/boot-protocol.md) — boot chain and `boot_info`
-- [docs/syscall-abi.md](docs/syscall-abi.md) — user/kernel ABI (v1 draft, process and file syscalls implemented)
+- [docs/syscall-abi.md](docs/syscall-abi.md) — user/kernel ABI (v1 draft, process, file and signal syscalls implemented)
 - [docs/open-source-model.md](docs/open-source-model.md) — releases, distributions,
   governance and how to fork
 - [docs/package-format.md](docs/package-format.md) — `.qpk` package format draft
@@ -78,13 +81,13 @@ Documentation:
 The System V ABI used by the kernel is specified in
 [docs/syscall-abi.md](docs/syscall-abi.md); the shared headers live under
 [include/uapi/qiming/](include/uapi/qiming/). The userland utilities —
-`sh`, `echo`, `cat`, `ls`, `rm`, `mkdir` on a small freestanding C library —
-are developed in the separate repository
+`sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill` on a small freestanding C
+library — are developed in the separate repository
 [qiming-userland](https://github.com/917854188/qiming-userland). Clone it
 next to the kernel tree (`../qiming-userland`, or point `USERLAND_DIR` at it)
-and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm` and
-`/bin/mkdir` into the initrd; the shell command `run /bin/sh` then starts the
-ring-3 shell. The
+and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`,
+`/bin/mkdir` and `/bin/kill` into the initrd; the shell command `run /bin/sh`
+then starts the ring-3 shell. The
 kernel still runs its own serial shell for debugging and tests.
 
 ## Contributing

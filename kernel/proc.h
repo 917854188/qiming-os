@@ -79,6 +79,17 @@ int proc_current_pid(void);
 /* Short name of the calling thread's process (never NULL). */
 const char *proc_current_name(void);
 
+/* Send signal `sig` (1..31; 0 only checks that the process exists) to process
+ * `pid`. Signals are queued on the target process; the default action of
+ * every signal except SIGCHLD is to terminate it (wait4() then reports the
+ * child as killed by `sig`). Returns 0 or -errno (-ESRCH, -EINVAL). */
+int proc_kill(int pid, int sig);
+
+/* Deliver a pending signal to the calling process. Called on every return to
+ * user mode (syscall exit and timer interrupt). Never returns if the signal
+ * terminates the process. */
+void proc_check_signals(void);
+
 /* Terminate the current process with `status`. Never returns. */
 void proc_exit_current(int status) __attribute__((noreturn));
 

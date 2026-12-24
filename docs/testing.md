@@ -17,7 +17,8 @@ twice. The first session waits for the `qiming> ` prompt, drives the serial
 shell (`about`, `dmesg`, `mem`, `e820`, `uptime`, `sleep 100`, `echo`, an
 unknown command, `threads`, `demo`, `selftest`, `ls /`, `cat /etc/motd`,
 `lsblk`, `blkread ata0 64 1`, `runuser`, `runfault`, the userland `run`
-commands described below, the QFS data-disk scenarios, `panic`), and checks the
+commands described below, the QFS data-disk scenarios, `run /bin/sigtest`
+and `run /bin/kill 9999`, `panic`), and checks the
 boot log (including the ramfs, block-layer and QFS boot lines), the high
 physmap, the log ring buffer, the ramfs files, the block devices, the QFS data
 disk and the selftest results. At boot the kernel starts `/sbin/init` from the ramfs as pid 1 and
@@ -34,8 +35,8 @@ again afterwards. A second `runuser` checks that process slots and page
 tables are reusable (pid 9, children 10, 11 and 12). `runfault` runs a ring-3 program
 that dereferences a bad pointer: it must print `user fault`, be killed with
 SIGSEGV (status 139) and leave the shell alive. When the initrd carries the
-userland programs (built from the separate `qiming-userland` repository, 7
-ramfs files instead of 3), the suite drives those too: `run /bin/echo`,
+userland programs (built from the separate `qiming-userland` repository, 11
+ramfs files instead of 4), the suite drives those too: `run /bin/echo`,
 `run /bin/cat /etc/motd`, `run /bin/ls /bin` and `run /bin/ls -l /etc`,
 `run /bin/sh -c "echo sh-works; ls /bin"` (builtin plus a forked command),
 `sh -c "exit 7"`, `sh -c "nosuchcmd"` (exit 127), `sh -c "cd /etc; pwd; ls"`
@@ -46,7 +47,16 @@ a process, an interactive `run /bin/sh` session (`$ ` prompt, `echo`, `cd`,
 and pipes/redirections in `sh` (`echo | cat` through a kernel pipe,
 `>` writing a ramfs file read back by `cat`, `>>` append plus `<` input
 redirection, a three-stage pipeline, and the last pipeline stage setting the
-shell exit status).
+shell exit status). `run /bin/sigtest` (an embedded ring-3 program that needs
+no userland) exercises signals and the small syscalls: it forks a child that
+spins in `sched_yield()`, sleeps 20 ms and kills it with `SIGTERM` (the
+kernel logs `[signal] pid N (sigtest): killed by signal 15 (status 143)`),
+forks a child that kills itself with `SIGUSR1` (status 138), checks `waitpid`
+status 1792 for a child exiting 7, `kill(9999, SIGTERM) == -ESRCH`,
+`kill(getpid(), 0) == 0`, `open("/etc")` + `fchdir` + `getcwd` == `/etc`, and
+`gettimeofday` returning a sane `tv_usec`; it prints `sigtest: 6 passed, 0
+failed` and exits 0. `run /bin/kill 9999` checks that the userland `kill`
+utility reports `kill: 9999: no such process` and exits 1.
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -70,10 +80,10 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 115 checks (with userland; 74 without). Set `QEMU_MEM` to run another
+reports 119 checks (with userland; 77 without). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(114 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (113 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(118 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (117 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with
@@ -84,9 +94,9 @@ Requirements: `qemu-system-x86_64`, Python 3.8+, `make`, `gcc`, `ld`,
 user-space programs come from a sibling checkout of
 [qiming-userland](https://github.com/917854188/qiming-userland):
 `Makefile` builds `$(USERLAND_DIR)` (default `../qiming-userland`) and packs
-`/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm` and `/bin/mkdir`
-into the initrd (9 ramfs files); without that checkout it silently builds the
-kernel with only the embedded programs (3 ramfs files). The same `Makefile`
+`/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir` and
+`/bin/kill` into the initrd (11 ramfs files); without that checkout it silently builds the
+kernel with only the embedded programs (4 ramfs files). The same `Makefile`
 builds `build/data.img` (QFS1, 64 entries × 64 KiB, 512 KiB data area) with
 `tools/mkfs.py`; `make run` attaches it as the second IDE disk so the shell
 starts with `/disk` mounted.

@@ -99,9 +99,34 @@
 #define QK_S_IFCHR 0020000
 #define QK_S_IFIFO 0010000
 
+/* Signal numbers for kill().  There are no signal handlers yet: the default
+ * action of every signal except SIGCHLD (ignored) is to terminate the process;
+ * wait4() reports a signalled child as status == signal (not exit_code << 8). */
+#define QK_SIGHUP   1
+#define QK_SIGINT   2
+#define QK_SIGQUIT  3
+#define QK_SIGILL   4
+#define QK_SIGTRAP  5
+#define QK_SIGABRT  6
+#define QK_SIGBUS   7
+#define QK_SIGFPE   8
+#define QK_SIGKILL  9
+#define QK_SIGUSR1 10
+#define QK_SIGSEGV 11
+#define QK_SIGPIPE 13
+#define QK_SIGALRM 14
+#define QK_SIGTERM 15
+#define QK_SIGCHLD 17
+
 struct qk_timespec {
     long tv_sec;
     long tv_nsec;
+};
+
+/* gettimeofday() result. */
+struct qk_timeval {
+    long tv_sec;
+    long tv_usec;
 };
 
 /* Entry returned by getdents64(). d_name is a NUL-terminated variable-length

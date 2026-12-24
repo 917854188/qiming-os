@@ -66,12 +66,18 @@ stages) and `<`/`>`/`>>` redirections. Slice 1.6 starts M3: a **QFS1**
 persistent filesystem on the second IDE disk (`build/data.img`, mounted at
 `/disk` at boot; writes survive a reboot), new `mkdir`/`unlink` syscalls, the
 `mkfs`/`mount` shell commands, `tools/mkfs.py`, VFS QFS-backed file nodes, and
-userland `rm`/`mkdir` (initrd is 9 files: `/sbin/init`, `/bin/hello`,
-`/etc/motd`, `/bin/{sh,echo,cat,ls,rm,mkdir}`). The headless suite passes
-115/115 checks at 2 GiB, 114/114 at 1536M and 113/113 at 1024M, including a
-two-session persistence test on the data disk. Not yet: signals (`kill`),
-`brk`/`mmap`, and the kernel shell being replaced by `/bin/sh` running as
-pid 1 in ring 3.
+userland `rm`/`mkdir`. Slice 1.7 adds signal delivery: `kill(pid, sig)` with a
+per-process pending-signal mask, default termination (`wait4` status = signal,
+`[signal] pid N (name): killed by signal S`), `SIGCHLD` posted to parents and
+ignored, delivery on syscall return and on the timer tick; plus `gettimeofday`
+(PIT), `fchdir` and `waitpid`, the embedded `/bin/sigtest` (`user/sigtest.c`)
+and the userland `kill` utility (initrd is 11 files: `/sbin/init`,
+`/bin/hello`, `/bin/sigtest`, `/etc/motd`,
+`/bin/{sh,echo,cat,ls,rm,mkdir,kill}`). The headless suite passes 119/119
+checks at 2 GiB, 118/118 at 1536M and 117/117 at 1024M, including a two-session
+persistence test on the data disk. Not yet: `brk`/`mmap`, signal handlers and
+`ioctl`, and the kernel shell being replaced by `/bin/sh` running as pid 1 in
+ring 3.
 
 - GDT with TSS, ring 3 code/data segments, syscall/sysret (or int 0x80 first),
   per-process address space (higher-half kernel, user range split), process
@@ -91,8 +97,10 @@ pid 1 in ring 3.
   `/disk`, persistence across reboot, `mkdir`/`unlink`, `rm`/`mkdir`) and/or
   FAT32 for persistence, AHCI, mount points beyond `/disk`; `/dev` nodes as
   files (ttyS0, tty0, kbd0, mem, null).
-- Better input: ANSI escape parsing, job control signals (SIGINT), basic
-  line discipline; VGA framebuffer mode option.
+- Better input: ANSI escape parsing, job control signals (SIGINT/Ctrl-C),
+  signal handlers/sigaction, basic line discipline; VGA framebuffer mode
+  option. (Basic `kill` delivery from slice 1.7 is done; handlers and `SIGINT`
+  from the keyboard are still open.)
 - `qpm` package manager prototype implementing `docs/package-format.md`.
 - Exit criteria: read/write files on disk across reboot (QFS: done); install a
   `.qpk` from local repo in QEMU; all tests green.

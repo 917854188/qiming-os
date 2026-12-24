@@ -8,6 +8,7 @@
 #include "sched.h"
 #include "vfs.h"
 #include "pipe.h"
+#include "pit.h"
 #include "string.h"
 #include "types.h"
 #include <qiming/syscall.h>
@@ -423,6 +424,17 @@ static i64 sys_chdir(u64 upath)
     return 0;
 }
 
+static i64 sys_fchdir(u64 fd)
+{
+    struct qk_file *f = proc_fd_get_any((int)fd);
+    if (!f)
+        return -QK_EBADF;
+    if (f->console || f->pipe || !f->node || f->node->type != VFS_TYPE_DIR)
+        return -QK_ENOTDIR;
+    proc_set_cwd(f->node);
+    return 0;
+}
+
 static i64 sys_mkdir(u64 upath)
 {
     char path[VFS_PATH_MAX];
@@ -578,6 +590,35 @@ static i64 sys_wait4(u64 upid, u64 ustatus, u64 options, u64 urusage)
     return child;
 }
 
+static i64 sys_kill(u64 upid, u64 usig)
+{
+    if (usig > 31)
+        return -QK_EINVAL;
+    i64 pid = (i64)upid;
+    if (pid > 0x7fffffffLL || pid < -0x80000000LL)
+        return -QK_EINVAL;
+    return proc_kill((int)pid, (int)usig);
+}
+
+static i64 sys_waitpid(u64 upid, u64 ustatus, u64 options)
+{
+    return sys_wait4(upid, ustatus, options, 0);
+}
+
+static i64 sys_gettimeofday(u64 utv, u64 utz)
+{
+    (void)utz; /* no timezone information */
+    if (!utv)
+        return 0;
+    u64 ticks = pit_ticks();
+    struct qk_timeval tv;
+    tv.tv_sec = (long)(ticks / HZ);
+    tv.tv_usec = (long)((ticks % HZ) * (1000000 / HZ));
+    if (copy_to_user(utv, &tv, sizeof(tv)) != 0)
+        return -QK_EFAULT;
+    return 0;
+}
+
 static void sys_exit(u64 code)
 {
     proc_exit_current((int)code);
@@ -667,9 +708,24 @@ void syscall_dispatch(trap_frame_t *tf)
     case QK_SYS_getdents64:
         ret = sys_getdents64(a1, a2, a3);
         break;
+    case QK_SYS_kill:
+        ret = sys_kill(a1, a2);
+        break;
+    case QK_SYS_gettimeofday:
+        ret = sys_gettimeofday(a1, a2);
+        break;
+    case QK_SYS_fchdir:
+        ret = sys_fchdir(a1);
+        break;
+    case QK_SYS_waitpid:
+        ret = sys_waitpid(a1, a2, a3);
+        break;
     default:
         ret = -QK_ENOSYS;
         break;
     }
     tf->rax = (u64)ret;
+    /* A signal queued on this process takes effect on the way back to ring 3;
+     * the default action is termination, so this may not return. */
+    proc_check_signals();
 }
