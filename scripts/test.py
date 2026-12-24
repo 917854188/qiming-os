@@ -167,16 +167,20 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(21 files" in boot or "(20 files" in boot or "(18 files" in boot
-                   or "(12 files" in boot or "(11 files" in boot or "(7 files" in boot
-                   or "(5 files" in boot or "(4 files" in boot), boot)
-        has_userland = ("(21 files" in boot or "(20 files" in boot or "(18 files" in boot
-                        or "(12 files" in boot or "(11 files" in boot)
+              and ("(22 files" in boot or "(21 files" in boot or "(20 files" in boot
+                   or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot
+                   or "(8 files" in boot or "(7 files" in boot or "(5 files" in boot
+                   or "(4 files" in boot), boot)
+        has_userland = ("(22 files" in boot or "(21 files" in boot or "(20 files" in boot
+                        or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot)
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
               and "ata0 (" in boot, boot)
         check("qfs: QFS1 disk mounted at /disk from the second IDE disk",
               "[ ok ] qfs: mounted ata1 at /disk" in boot, boot)
+        check("dev: character devices created under /dev",
+              "[ ok ] dev: /dev/null, /dev/zero, /dev/console, /dev/tty, "
+              "/dev/tty0, /dev/ttyS0, /dev/kbd0, /dev/mem" in boot, boot)
         check("interrupts / scheduler initialised", "[ ok ] scheduler" in boot)
         check("paging: physmap extended beyond boot window",
               "physmap covers" in boot and "high at 0x" in boot, boot)
@@ -741,6 +745,37 @@ def main():
                   and "run: pid %d exited with status 0" % (qpm_pid + 7) in out
                   and "run: pid %d exited with status 0" % (qpm_pid + 8) in out2,
                   out + out2)
+
+            # Device nodes and ioctl: /bin/devtest checks /dev/null, /dev/zero,
+            # /dev/tty, /dev/mem, ioctl(TIOCGWINSZ) and stat/unlink/lseek on
+            # device nodes. Then use them from the shell.
+            # Pid accounting: qpm's last program (ls /usr/bin) was qpm_pid+8,
+            # so devtest starts at qpm_pid+9.
+            dev_pid = qpm_pid + 9
+            out = s.command("run /bin/devtest", timeout=20.0)
+            check("dev: /bin/devtest reports 11 passed checks",
+                  "devtest: 11 passed, 0 failed" in out
+                  and "devtest: FAIL" not in out
+                  and "run: pid %d exited with status 0" % dev_pid in out, out)
+
+            out = s.command("run /bin/ls /dev", timeout=15.0)
+            check("dev: ls /dev lists the character devices",
+                  all(name in out for name in ("null", "zero", "console", "tty",
+                                               "ttyS0", "kbd0", "mem"))
+                  and "run: pid %d exited with status 0" % (dev_pid + 1) in out,
+                  out)
+
+            out = s.command('run /bin/sh -c "head -c 16 /dev/zero | wc -c"',
+                            timeout=15.0)
+            check("dev: head -c reads /dev/zero through a pipe",
+                  "16" in out and "run: pid %d exited with status 0" % (dev_pid + 2) in out,
+                  out)
+
+            out = s.command('run /bin/sh -c "echo hi > /dev/null; cat /dev/null"',
+                            timeout=15.0)
+            check("dev: /dev/null discards output",
+                  "run: pid %d exited with status 0" % (dev_pid + 5) in out
+                  and "hi\r\n" not in out, out)
 
         # Final test: deliberate panic prints a diagnostic and halts the CPU.
         start = s.cursor

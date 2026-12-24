@@ -189,6 +189,25 @@ All notable user-visible changes are recorded here. The format follows
   Implementation fix: the file-list record path was first built as
   `/var/lib/qpm/NAME/.files` (the `make_path` helper inserted a `/` before the
   `.files` suffix); the suffix is now part of the file name.
+- Device nodes and `ioctl` (M3 slice 2.1): new VFS node types
+  `VFS_TYPE_DEV` / `VFS_BACKEND_DEV` with a `dev` field, created by
+  `vfs_dev_init()` at boot under `/dev`: `/dev/null`, `/dev/zero`,
+  `/dev/console`, `/dev/tty`, `/dev/tty0`, `/dev/ttyS0`, `/dev/kbd0`
+  (console aliases) and `/dev/mem`. `/dev/null` discards writes and reads EOF,
+  `/dev/zero` returns zero bytes and discards writes, the console aliases read
+  and write the serial console, `/dev/mem` rejects reads/writes with `-EPERM`,
+  device nodes report `S_IFCHR` in `stat`/`fstat` with `d_type = DT_CHR` in
+  `getdents64`, refuse writes on an `O_RDONLY` descriptor (and reads on an
+  `O_WRONLY` one) with `-EBADF`, return `-ESPIPE` from `lseek` and `-EPERM`
+  from `unlink`. New `ioctl(fd, cmd, arg)` syscall: `TIOCGWINSZ` (`0x5413`)
+  on the console or `/dev/tty` fills `struct qk_winsize` with 80x25, every
+  other descriptor or request fails with `-ENOTTY` (`25`). The console line
+  reader moved into `console_read_user()`. Userland `head` gained `-c COUNT`
+  (first bytes; `head -c 16 /dev/zero` works), `qk_ioctl()` wrapper, and
+  `ENOTTY` in `qk_strerror`. New embedded `/bin/devtest` (11 checks, no
+  libc): `/dev/null`, `/dev/zero`, `/dev/tty`, `/dev/mem`, `stat`, access
+  modes, `unlink`, `lseek` and `ioctl`. `qiming-userland` now has 14
+  programs.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -215,17 +234,19 @@ All notable user-visible changes are recorded here. The format follows
   manager (`qpm list` empty, `qpm install hello` from `/repo`, `/usr/bin/qhello`
   running from the ramfs, `sh -c "cat /usr/share/qhello.txt"`, `qpm list`
   showing `hello 1.0.0`, `qpm install nosuch` failing with status 1, and
-  `qpm remove hello` removing `/usr/bin/qhello`);
-  defaults to `-m 2048M` (135 checks; `QEMU_MEM=1536M` gives 134,
-  `QEMU_MEM=1024M` gives 133), and CI runs the 2048M and 1536M matrices.
+  `qpm remove hello` removing `/usr/bin/qhello`) and the device nodes
+  (`run /bin/devtest` reporting 11 passed checks, `ls /dev`, `head -c 16
+  /dev/zero | wc -c`, and `echo hi > /dev/null; cat /dev/null`);
+  defaults to `-m 2048M` (140 checks; `QEMU_MEM=1536M` gives 139,
+  `QEMU_MEM=1024M` gives 138), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
-  `/etc/motd` plus
+  `/bin/devtest`, `/etc/motd` plus
   `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
   `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`, `/bin/grep`,
   `/bin/sleep` and `/bin/qpm` when `qiming-userland` is present, plus the
   demo repository `/repo/index.json` and
-  `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (21 files; the boot log reports
-  `ramfs mounted at / (21 files, ...)`, or 7 without the userland checkout).
+  `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (22 files; the boot log reports
+  `ramfs mounted at / (22 files, ...)`, or 8 without the userland checkout).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `tools/mkfs.py` QFS1 data disk image builder,
   `tools/mkpkg.py` `.qpk`/repository builder (the `/repo` demo),
@@ -294,8 +315,8 @@ All notable user-visible changes are recorded here. The format follows
   only the file's `size` bytes).
 - `scripts/test.py`: two truncation checks compared against literal
   backslash-`r`-backslash-`n` instead of CRLF; the ramfs boot check now
-  accepts 5, 7, 11, 12, 18 or 21 files so the boot checks run in every
-  configuration.
+  accepts 4, 5, 7, 8, 11, 12, 18, 20, 21 or 22 files so the boot checks run in
+  every configuration.
 - `user/sigtest.c`: an escaped `\"\/etc\"` literal produced a multi-character
   constant warning; the test string is now `"/etc"`.
 

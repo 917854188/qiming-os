@@ -35,8 +35,8 @@ again afterwards. A second `runuser` checks that process slots and page
 tables are reusable (pid 9, children 10, 11 and 12). `runfault` runs a ring-3 program
 that dereferences a bad pointer: it must print `user fault`, be killed with
 SIGSEGV (status 139) and leave the shell alive. When the initrd carries the
-userland programs (built from the separate `qiming-userland` repository, 18
-ramfs files instead of 5), the suite drives those too: `run /bin/echo`,
+userland programs (built from the separate `qiming-userland` repository, 22
+ramfs files instead of 8), the suite drives those too: `run /bin/echo`,
 `run /bin/cat /etc/motd`, `run /bin/ls /bin` and `run /bin/ls -l /etc`,
 `run /bin/sh -c "echo sh-works; ls /bin"` (builtin plus a forked command),
 `sh -c "exit 7"`, `sh -c "nosuchcmd"` (exit 127), `sh -c "cd /etc; pwd; ls"`
@@ -84,7 +84,19 @@ from the ramfs: `hello: from execve, argc=1`), `sh -c "cat
 /usr/share/qhello.txt"`, `run /bin/qpm list` (shows `hello 1.0.0`),
 `run /bin/qpm install nosuch` (`package not found`, status 1) and
 `run /bin/qpm remove hello` followed by `run /bin/ls /usr/bin` (the payload
-files and the installed record are gone).
+files and the installed record are gone). The `/dev` character devices and
+`ioctl` are checked next: the boot log must list `dev: /dev/null, /dev/zero,
+/dev/console, /dev/tty, /dev/tty0, /dev/ttyS0, /dev/kbd0, /dev/mem`;
+`run /bin/devtest` (embedded ring-3 program, no userland needed) reports
+`devtest: 11 passed, 0 failed` after checking `/dev/null` reads/writes,
+`/dev/zero` zero fills, `ioctl(TIOCGWINSZ)` returning 25x80 on the console
+and `/dev/tty`, `-ENOTTY` on `/dev/null`, `stat` reporting `S_IFCHR`,
+access-mode checks (`-EBADF`), `/dev/mem` reads failing with `-EPERM`,
+`unlink("/dev/null")` failing with `-EPERM` and `lseek` returning
+`-ESPIPE`; `run /bin/ls /dev` lists the nodes;
+`sh -c "head -c 16 /dev/zero | wc -c"` pipes 16 zero bytes through a kernel
+pipe and prints `16`; and `sh -c "echo hi > /dev/null; cat /dev/null"`
+succeeds without printing `hi`.
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -108,10 +120,10 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 135 checks (with userland; 79 without). Set `QEMU_MEM` to run another
+reports 140 checks (with userland; 84 without). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(134 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (133 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(139 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (138 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with
@@ -124,9 +136,11 @@ user-space programs come from a sibling checkout of
 `Makefile` builds `$(USERLAND_DIR)` (default `../qiming-userland`) and packs
 `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
 `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/wc`, `/bin/grep`,
-`/bin/sleep` and `/bin/qpm` into the initrd (21 ramfs files including the
-`/repo` demo repository); without that checkout it silently builds the
-kernel with only the embedded programs plus the `/repo` demo (7 ramfs files).
+`/bin/sleep` and `/bin/qpm` into the initrd (22 ramfs files including the
+embedded `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
+`/bin/devtest`, `/etc/motd` and the `/repo` demo repository); without that
+checkout it silently builds the kernel with only the embedded programs plus
+the `/repo` demo (8 ramfs files).
 The same `Makefile`
 builds `build/data.img` (QFS1, 64 entries × 64 KiB, 512 KiB data area) with
 `tools/mkfs.py`; `make run` attaches it as the second IDE disk so the shell

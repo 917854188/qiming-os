@@ -79,6 +79,8 @@ void kernel_main(boot_info_t *bi)
         panic("cannot mount ramfs: bad or missing initrd");
     kprintf("[ ok ] vfs: ramfs mounted at / (%u files, %llu bytes)\n",
             vfs_file_count(), vfs_bytes_total());
+    vfs_dev_init();
+    kprintf("[ ok ] dev: /dev/null, /dev/zero, /dev/console, /dev/tty, /dev/tty0, /dev/ttyS0, /dev/kbd0, /dev/mem\n");
     blk_init();
     qfs_init();
 

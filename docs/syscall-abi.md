@@ -5,7 +5,8 @@ that ring-3 userland and every distribution will program against. As of
 2026-12-25 the kernel implements `read`, `write`, `open`, `close`, `stat`,
 `fstat`, `lseek`, `openat`, `getcwd`, `chdir`, `getdents64`, `mkdir`,
 `unlink`, `exit`, `fork`, `execve`, `wait4`, `waitpid`, `getpid`, `kill`,
-`gettimeofday`, `fchdir`, `pipe`, `dup2`, `nanosleep` and `sched_yield` for static ELF64
+`gettimeofday`, `fchdir`, `pipe`, `dup2`, `brk`, `mmap`, `munmap`, `ioctl`,
+`nanosleep` and `sched_yield` for static ELF64
 programs (see the table); every other entry returns `-ENOSYS`. Once v0.1
 ships, the user-visible rules here (register convention, numbering, error
 encoding) become stable: numbers are only ever added, never reused or changed;
@@ -41,7 +42,7 @@ number in `RAX`; the kernel reads all six argument registers (`execve` and
 Positive integers returned negated in `RAX`. v1 reserves: `EPERM=1`,
 `ENOENT=2`, `ESRCH=3`, `EINTR=4`, `EIO=5`, `E2BIG=7`, `EBADF=9`, `ECHILD=10`,
 `EAGAIN=11`, `ENOMEM=12`, `EACCES=13`, `EFAULT=14`, `EBUSY=16`, `EEXIST=17`,
-`ENOTDIR=20`, `EISDIR=21`, `EINVAL=22`, `ENFILE=23`, `EMFILE=24`, `ENOSPC=28`,
+`ENOTDIR=20`, `EISDIR=21`, `EINVAL=22`, `ENFILE=23`, `EMFILE=24`, `ENOTTY=25`, `ENOSPC=28`,
 `ESPIPE=29`, `EROFS=30`, `EPIPE=32`, `ERANGE=34`, `ENAMETOOLONG=36`, `ENOSYS=38`,
 `ENOTEMPTY=39`.
 (Matches the common Linux numbering so ports of existing code stay simple.)
@@ -73,7 +74,7 @@ pipe descriptors) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 13 | `wait4` | `wait4(pid, status, options, rusage)` | **implemented**: `pid` is `-1` (any child) or a specific child pid; `options` must be 0 and `rusage` may be NULL (ignored); blocks (yields) until a child exits, then reaps it and stores the POSIX wait status (int) at `status`: `(exit_code & 0xff) << 8` for a normal exit, the signal number for a child killed by a signal (e.g. 11 = SIGSEGV); `status` may be NULL; returns the reaped pid, `-ECHILD` if the caller has no matching child, `-EINVAL` for bad `pid`/`options`, `-EFAULT` if `status` cannot be written |
 | 14 | `getpid` | `getpid()` | **implemented** |
 | 15 | `kill` | `kill(pid, sig)` | **implemented**: `pid` must be a live process (positive; `<= 0` returns `-EINVAL`), `sig` is `0..31` (`QK_SIGHUP=1`..`QK_SIGCHLD=17`); `sig` 0 only probes existence and returns 0, otherwise the signal is queued on the target (`struct proc.pending_signals`); the signal takes effect when the target next returns to ring 3 from a syscall or takes a timer tick: the current v1 subset has no handlers, so `proc_check_signals()` terminates the process with wait status `128 + sig` (the kernel logs `[signal] pid N (name): killed by signal S`) and `SIGCHLD` (posted to the parent when a child exits) is ignored; returns 0, `-ESRCH` if no live process has that pid, `-EINVAL` for a bad signal number or pid |
-| 16 | `ioctl` | `ioctl(fd, cmd, arg)` | device-specific, see UAPI headers |
+| 16 | `ioctl` | `ioctl(fd, cmd, arg)` | **implemented**: only `TIOCGWINSZ` (`0x5413`) on the console (`fd` 0/1/2 console descriptors) or a descriptor open on `/dev/tty`, `/dev/console`, `/dev/tty0`, `/dev/ttyS0` or `/dev/kbd0`: fills `struct qk_winsize` (`ws_row=25`, `ws_col=80`, `ws_xpixel=0`, `ws_ypixel=0`) at `arg`, returning 0; `-EFAULT` on a bad `arg`; any other request or descriptor returns `-ENOTTY` (`25`) |
 | 17 | `dup2` | `dup2(oldfd, newfd)` | **implemented**: makes `newfd` refer to the same open file description as `oldfd` (file, console or pipe; a pipe reference is retained), closing whatever `newfd` referred to before; if `oldfd == newfd` and it is valid nothing changes; returns `newfd`; `-EBADF` for an invalid `oldfd` or an out-of-range `newfd`, `-EINVAL` if `newfd` is negative |
 | 18 | `pipe` | `pipe(fds)` | **implemented**: creates a pipe with a 4 KiB buffer and returns two descriptors through the `int fds[2]` user array: `fds[0]` is the read end, `fds[1]` the write end (both read/write capable on the underlying description, but only the respective operation is valid); `-EMFILE` if the process has fewer than two free fds, `-EFAULT` if `fds` cannot be written, `-ENOMEM` if the pipe table is full; pipe data is a kernel buffer shared by all duplicated/inherited descriptors, so `fork` children inherit the pipe ends and closing the last write end makes readers see EOF |
 | 19 | `getcwd` | `getcwd(buf, size)` | **implemented**: writes the absolute path of the current directory (without a trailing `/`, root is `/`) plus a NUL terminator to `buf`; returns the length of the path excluding NUL; `-ERANGE` if `size` is too small (or 0), `-EFAULT` on a bad buffer |
@@ -99,13 +100,12 @@ number and must be documented here in the same PR.
   the descriptors so that parent and child share the underlying file nodes
   but seek independently, and `execve` keeps descriptors 0..15 open across the
   image replacement.
-- On process start and after `execve`, fd 0, 1 and 2 are invalid; user
-  programs that want the console open `/dev`-less paths only indirectly — the
-  current userland writes through `write(1/2, ...)` and reads lines through
-  `read(0, ...)`, which the kernel serves from the console without an open fd.
+- On process start and after `execve`, fd 0, 1 and 2 are console descriptors
+  (read-only stdin, write-only stdout/stderr); `write(1/2, ...)` and
+  `read(0, ...)` go to the serial console, and `dup2` may replace them.
 - Paths are absolute (`/...`) or relative to the current directory; `.` and
-  `..` components are supported; there are no symlinks, device nodes, mount
-  points beyond `/disk` or file permissions. Path strings are limited to
+  `..` components are supported; there are no symlinks, mount points beyond
+  `/disk` or file permissions. Path strings are limited to
   `VFS_PATH_MAX = 128` bytes, single path components to `VFS_NAME_MAX = 32`
   bytes; longer paths return `-ENAMETOOLONG`.
 - There are two filesystems. The **ramfs** is built from the embedded initrd
@@ -120,6 +120,15 @@ number and must be documented here in the same PR.
   in the default image (`-ENOSPC` when full). The kernel shell's `ls /disk`,
   `cat /disk/FILE` and the userland `sh`/`ls`/`cat`/`rm`/`mkdir` work on both
   filesystems through the same VFS.
+- **Device nodes** live in `/dev` (ramfs directory) and report `S_IFCHR` in
+  `stat`/`fstat` and `DT_CHR` (`2`) in `getdents64`: `/dev/null` (writes
+  return their length and are discarded, reads return 0), `/dev/zero` (reads
+  return zero bytes, writes are discarded), `/dev/console`, `/dev/tty`,
+  `/dev/tty0`, `/dev/ttyS0`, `/dev/kbd0` (the console, readable and
+  writable), and `/dev/mem` (reads/writes fail with `-EPERM`). `write` on an
+  `O_RDONLY` descriptor and `read` on an `O_WRONLY` descriptor fail with
+  `-EBADF`; `lseek` returns `-ESPIPE`; `unlink` returns `-EPERM`; `open`
+  accepts `O_CREAT`/`O_TRUNC` without effect on an existing device.
 
 ## Program image and memory layout
 
@@ -157,13 +166,15 @@ number and must be documented here in the same PR.
   current directory.
 - The embedded kernel programs (`user/init.c` → `/sbin/init`, `user/hello.c` →
   `/bin/hello`, `user/sigtest.c` → `/bin/sigtest` signal/small-syscall checks,
-  `user/heaptest.c` → `/bin/heaptest` brk/mmap/munmap checks, `user/fault.c`
+  `user/heaptest.c` → `/bin/heaptest` brk/mmap/munmap checks,
+  `user/devtest.c` → `/bin/devtest` `/dev` and `ioctl` checks, `user/fault.c`
   crash demo) are linked with `user/user.ld` and embedded in
   the kernel image by `kernel/userprog.asm`; `make` produces
   `build/user/init.elf`, `build/user/hello.elf`, `build/user/sigtest.elf`,
-  `build/user/heaptest.elf` and `build/user/fault.elf`.
+  `build/user/heaptest.elf`, `build/user/devtest.elf` and
+  `build/user/fault.elf`.
   The full userland — `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`,
-  `touch`, `head`, `wc`, `grep`, `sleep`, `qpm` and a
+  `touch`, `head` (`-n` lines, `-c` bytes), `wc`, `grep`, `sleep`, `qpm` and a
   tiny freestanding C library — lives in the separate repository
   [qiming-userland](https://github.com/917854188/qiming-userland) and is
   packed into the initrd by `make USERLAND_DIR=../qiming-userland` (the
@@ -172,11 +183,14 @@ number and must be documented here in the same PR.
 - `include/uapi/qiming/syscall.h` also defines the shared file structures:
   `struct qk_stat { u64 st_size; u32 st_mode; u32 st_pad; }`, the directory
   entry `struct qk_dirent64`, `QK_AT_FDCWD = -100`, `QK_SEEK_*`,
-  `QK_DT_*` and `QK_S_IF*` constants, the memory protection and mapping flags
+  `QK_DT_*` (`DT_UNKNOWN=0`, `DT_CHR=2`, `DT_DIR=4`, `DT_REG=8`) and `QK_S_IF*`
+  constants, `QK_TIOCGWINSZ = 0x5413`, `struct qk_winsize { unsigned short
+  ws_row, ws_col, ws_xpixel, ws_ypixel; }`, the memory protection and mapping flags
   (`QK_PROT_NONE=0`, `QK_PROT_READ=1`, `QK_PROT_WRITE=2`, `QK_MAP_SHARED=0x01`,
   `QK_MAP_PRIVATE=0x02`, `QK_MAP_FIXED=0x10`, `QK_MAP_ANONYMOUS=0x20`), the
   signal numbers (`QK_SIGHUP=1` .. `QK_SIGCHLD=17`) and
-  `struct qk_timeval { long tv_sec; long tv_usec; }`.
+  `struct qk_timeval { long tv_sec; long tv_usec; }`. The full device and
+  signal constants are defined in `include/uapi/qiming/syscall.h`.
 - **Signals (subset)**: `kill(pid, sig)` queues a signal on a live process;
   the default action for every signal is termination with wait status
   `128 + sig` (the kernel logs `[signal] pid N (name): killed by signal S`),

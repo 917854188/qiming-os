@@ -488,6 +488,8 @@ int vfs_unlink_from(struct vfs_node *base, const char *path)
         return -QK_ENOENT;
     if (n->type == VFS_TYPE_DIR)
         return -QK_EISDIR;
+    if (n->type == VFS_TYPE_DEV)
+        return -QK_EPERM;
     if (n->backend == VFS_BACKEND_QFS && qfs_file_remove(n->name) != 0)
         return -QK_EIO;
 
@@ -510,4 +512,31 @@ int vfs_unlink_from(struct vfs_node *base, const char *path)
     n->name[0] = '\0';
     n->type = VFS_TYPE_FILE;
     return 0;
+}
+
+static struct vfs_node *add_dev(struct vfs_node *dir, const char *name, u8 dev)
+{
+    struct vfs_node *n = node_alloc(name, VFS_TYPE_DEV, dir);
+    if (!n)
+        return NULL;
+    n->backend = VFS_BACKEND_DEV;
+    n->dev = dev;
+    dir_add(dir, n);
+    /* Device nodes do not occupy ramfs file slots and carry no data. */
+    return n;
+}
+
+void vfs_dev_init(void)
+{
+    struct vfs_node *dev = vfs_ensure_dir("/dev", VFS_BACKEND_RAM);
+    if (!dev)
+        return;
+    add_dev(dev, "null", VFS_DEV_NULL);
+    add_dev(dev, "zero", VFS_DEV_ZERO);
+    add_dev(dev, "console", VFS_DEV_CONSOLE);
+    add_dev(dev, "tty", VFS_DEV_CONSOLE);
+    add_dev(dev, "tty0", VFS_DEV_CONSOLE);
+    add_dev(dev, "ttyS0", VFS_DEV_CONSOLE);
+    add_dev(dev, "kbd0", VFS_DEV_CONSOLE);
+    add_dev(dev, "mem", VFS_DEV_MEM);
 }

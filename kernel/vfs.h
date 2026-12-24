@@ -10,8 +10,9 @@
  * Paths are resolved by the VFS front-end (vfs_lookup / vfs_create_file);
  * the only backend implemented so far is ramfs, an in-memory tree of nodes
  * populated from the initrd archive embedded in the kernel image.  Nodes are
- * plain files and directories; there are no symlinks, devices or permissions
- * yet.  File contents live on the kernel heap and may be modified in place.
+ * plain files, directories and character-device nodes (/dev/null, /dev/zero,
+ * /dev/console, ...); there are no symlinks or permissions yet.  File
+ * contents live on the kernel heap and may be modified in place.
  */
 
 #define VFS_NAME_MAX 32
@@ -19,16 +20,26 @@
 
 #define VFS_TYPE_FILE 1
 #define VFS_TYPE_DIR  2
+#define VFS_TYPE_DEV  3
 
-/* Storage backend of a node: plain ramfs (heap) or the QFS1 disk filesystem
- * mounted at /disk.  QFS nodes write through to the disk on every change. */
+/* Storage backend of a node: plain ramfs (heap), the QFS1 disk filesystem
+ * mounted at /disk, or a character device.  QFS nodes write through to the
+ * disk on every change. */
 #define VFS_BACKEND_RAM 0
 #define VFS_BACKEND_QFS 1
+#define VFS_BACKEND_DEV 2
+
+/* Device numbers stored in vfs_node.dev for VFS_TYPE_DEV nodes. */
+#define VFS_DEV_NULL    1 /* reads return EOF, writes are discarded */
+#define VFS_DEV_ZERO    2 /* reads return zero bytes, writes are discarded */
+#define VFS_DEV_CONSOLE 3 /* console/tty: line reads, console writes */
+#define VFS_DEV_MEM     4 /* placeholder: reads/writes fail with -EPERM */
 
 struct vfs_node {
     char name[VFS_NAME_MAX];
     u8 type;
     u8 backend;
+    u8 dev;
     u32 size;
     u32 capacity;
     u8 *data;
@@ -93,7 +104,12 @@ struct vfs_node *vfs_add_file(struct vfs_node *dir, const char *name,
 int vfs_mkdir_from(struct vfs_node *base, const char *path);
 
 /* Unlink a regular file (removing it from QFS1 too when it lives there).
- * Returns 0, -ENOENT, -EISDIR or -EIO. */
+ * Returns 0, -ENOENT, -EISDIR, -EPERM (device nodes) or -EIO. */
 int vfs_unlink_from(struct vfs_node *base, const char *path);
+
+/* Create /dev and its character-device nodes: null, zero, console, tty,
+ * tty0, ttyS0, kbd0 (console aliases) and mem.  Device nodes are not
+ * counted as ramfs files. */
+void vfs_dev_init(void);
 
 #endif /* QK_VFS_H */

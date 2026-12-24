@@ -98,9 +98,15 @@ with `meta.json` first and a payload), and the userland `qpm` utility
 headers and the payload SHA-256, installs the payload under the ramfs root
 and records packages in `/var/lib/qpm/`; the initrd now carries 21 files with
 the userland and the suite passes 135/135 checks at 2 GiB, 134/134 at 1536M
-and 133/133 at 1024M. Not yet: signal handlers and `ioctl`,
-and the kernel shell being replaced by `/bin/sh` running as pid 1 in
-ring 3.
+and 133/133 at 1024M. Slice 2.1 adds `/dev` character-device nodes
+(`/dev/null`, `/dev/zero`, `/dev/console`, `/dev/tty`, `/dev/tty0`,
+`/dev/ttyS0`, `/dev/kbd0`, `/dev/mem`; `VFS_TYPE_DEV`, `DT_CHR`, `-EPERM`
+unlink, `-ESPIPE` lseek), the `ioctl` syscall (`TIOCGWINSZ` -> 80x25,
+`-ENOTTY` elsewhere), `head -c`, the `qk_ioctl()` wrapper and the embedded
+`/bin/devtest` (11 checks); the initrd now carries 22 files with the userland
+and the suite passes 140/140 checks at 2 GiB, 139/139 at 1536M and 138/138 at
+1024M. Not yet: signal handlers, and the kernel shell being replaced by
+`/bin/sh` running as pid 1 in ring 3.
 
 - GDT with TSS, ring 3 code/data segments, syscall/sysret (or int 0x80 first),
   per-process address space (higher-half kernel, user range split), process
@@ -119,7 +125,9 @@ ring 3.
   QFS (simple read-write; **done, slice 1.6**: `build/data.img` on `ata1`,
   `/disk`, persistence across reboot, `mkdir`/`unlink`, `rm`/`mkdir`) and/or
   FAT32 for persistence, AHCI, mount points beyond `/disk`; `/dev` nodes as
-  files (ttyS0, tty0, kbd0, mem, null).
+  files (**done, slice 2.1**: `/dev/null`, `/dev/zero`, `/dev/console`,
+  `/dev/tty`, `/dev/tty0`, `/dev/ttyS0`, `/dev/kbd0`, `/dev/mem` with
+  `ioctl(TIOCGWINSZ)`; `/dev/mem` access is a stub returning `-EPERM`).
 - Better input: ANSI escape parsing, job control signals (SIGINT/Ctrl-C),
   signal handlers/sigaction, basic line discipline; VGA framebuffer mode
   option. (Basic `kill` delivery from slice 1.7 is done; handlers and `SIGINT`

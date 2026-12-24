@@ -66,6 +66,18 @@ static i64 sys_write(u64 fd, u64 ubuf, u64 len)
     if (f->console)
         return console_write_user(ubuf, len);
 
+    if (f->node && f->node->type == VFS_TYPE_DEV) {
+        switch (f->node->dev) {
+        case VFS_DEV_NULL:
+        case VFS_DEV_ZERO:
+            return (i64)len;
+        case VFS_DEV_CONSOLE:
+            return console_write_user(ubuf, len);
+        default:
+            return -QK_EPERM;
+        }
+    }
+
     if (f->pipe) {
         char kbuf[256];
         u64 done = 0;
@@ -103,7 +115,43 @@ static i64 sys_write(u64 fd, u64 ubuf, u64 len)
     return (i64)done;
 }
 
-/* Read a line from the console, or bytes from a pipe or an open file. */
+/* Read one line from the console into user memory (shared by the console fds
+ * 0/1/2 and the /dev/console family of device nodes). */
+static i64 console_read_user(u64 ubuf, u64 len)
+{
+    char kbuf[256];
+    size_t cap = (size_t)MIN((u64)sizeof(kbuf), len);
+    size_t count = 0;
+    for (;;) {
+        char c;
+        while (!input_try_getchar(&c))
+            sched_yield();
+        if (c == '\n') {
+            if (count < cap)
+                kbuf[count++] = '\n';
+            console_write_n("\n", 1);
+            break;
+        }
+        if (c == '\b' || c == 0x7f) {
+            if (count > 0) {
+                count--;
+                console_write_n("\b \b", 3);
+            }
+            continue;
+        }
+        if (c >= 32 && c < 127 && count < cap) {
+            kbuf[count++] = c;
+            console_write_n(&c, 1);
+        }
+    }
+    if (count == 0)
+        return 0;
+    if (copy_to_user(ubuf, kbuf, count) != 0)
+        return -QK_EFAULT;
+    return (i64)count;
+}
+
+/* Read a line from the console, or bytes from a device, pipe or open file. */
 static i64 sys_read(u64 fd, u64 ubuf, u64 len)
 {
     if (len == 0)
@@ -114,37 +162,30 @@ static i64 sys_read(u64 fd, u64 ubuf, u64 len)
     if ((f->flags & QK_O_ACCMODE) == QK_O_WRONLY)
         return -QK_EBADF;
 
-    if (f->console) {
-        char kbuf[256];
-        size_t cap = (size_t)MIN((u64)sizeof(kbuf), len);
-        size_t count = 0;
-        for (;;) {
-            char c;
-            while (!input_try_getchar(&c))
-                sched_yield();
-            if (c == '\n') {
-                if (count < cap)
-                    kbuf[count++] = '\n';
-                console_write_n("\n", 1);
-                break;
-            }
-            if (c == '\b' || c == 0x7f) {
-                if (count > 0) {
-                    count--;
-                    console_write_n("\b \b", 3);
-                }
-                continue;
-            }
-            if (c >= 32 && c < 127 && count < cap) {
-                kbuf[count++] = c;
-                console_write_n(&c, 1);
-            }
-        }
-        if (count == 0)
+    if (f->console)
+        return console_read_user(ubuf, len);
+
+    if (f->node && f->node->type == VFS_TYPE_DEV) {
+        switch (f->node->dev) {
+        case VFS_DEV_NULL:
             return 0;
-        if (copy_to_user(ubuf, kbuf, count) != 0)
-            return -QK_EFAULT;
-        return (i64)count;
+        case VFS_DEV_ZERO: {
+            char zeros[256];
+            memset(zeros, 0, sizeof(zeros));
+            u64 done = 0;
+            while (done < len) {
+                size_t chunk = (size_t)MIN((u64)sizeof(zeros), len - done);
+                if (copy_to_user(ubuf + done, zeros, chunk) != 0)
+                    return done ? (i64)done : -QK_EFAULT;
+                done += chunk;
+            }
+            return (i64)done;
+        }
+        case VFS_DEV_CONSOLE:
+            return console_read_user(ubuf, len);
+        default:
+            return -QK_EPERM;
+        }
     }
 
     if (f->pipe) {
@@ -263,7 +304,7 @@ static i64 sys_openat(u64 dirfd, u64 upath, u64 flags, u64 mode)
     } else if (node->type == VFS_TYPE_DIR) {
         if (acc != QK_O_RDONLY || (fl & (QK_O_CREAT | QK_O_TRUNC | QK_O_APPEND)))
             return -QK_EISDIR;
-    } else if (fl & QK_O_TRUNC) {
+    } else if (node->type == VFS_TYPE_FILE && (fl & QK_O_TRUNC)) {
         node = vfs_create_file_from(base, path, true);
         if (!node)
             return -QK_EIO;
@@ -313,6 +354,30 @@ static i64 sys_lseek(u64 fd, u64 uoff, u64 whence)
     return n;
 }
 
+/* Terminal ioctls on the console fds and the console device nodes. */
+static i64 sys_ioctl(u64 fd, u64 req, u64 arg)
+{
+    struct qk_file *f = proc_fd_get_any((int)fd);
+    if (!f)
+        return -QK_EBADF;
+    bool tty = f->console ||
+               (f->node && f->node->type == VFS_TYPE_DEV &&
+                f->node->dev == VFS_DEV_CONSOLE);
+    if (!tty)
+        return -QK_ENOTTY;
+    if (req == QK_TIOCGWINSZ) {
+        struct qk_winsize ws;
+        ws.ws_row = 25;
+        ws.ws_col = 80;
+        ws.ws_xpixel = 0;
+        ws.ws_ypixel = 0;
+        if (!arg || copy_to_user(arg, &ws, sizeof(ws)) != 0)
+            return -QK_EFAULT;
+        return 0;
+    }
+    return -QK_ENOTTY;
+}
+
 static i64 sys_getdents64(u64 fd, u64 ubuf, u64 count);
 
 /* ---- metadata, directories and the current directory ------------------ */
@@ -322,6 +387,9 @@ static void fill_stat(struct vfs_node *node, struct qk_stat *st)
     memset(st, 0, sizeof(*st));
     if (node->type == VFS_TYPE_DIR) {
         st->st_mode = QK_S_IFDIR | 0755;
+        st->st_size = 0;
+    } else if (node->type == VFS_TYPE_DEV) {
+        st->st_mode = QK_S_IFCHR | 0666;
         st->st_size = 0;
     } else {
         st->st_mode = QK_S_IFREG | 0644;
@@ -490,7 +558,8 @@ static i64 sys_getdents64(u64 fd, u64 ubuf, u64 count)
             if (!child)
                 break;
             name = child->name;
-            type = child->type == VFS_TYPE_DIR ? QK_DT_DIR : QK_DT_REG;
+            type = child->type == VFS_TYPE_DIR ? QK_DT_DIR
+                 : child->type == VFS_TYPE_DEV ? QK_DT_CHR : QK_DT_REG;
         }
         size_t nlen = strlen(name);
         u64 reclen = (DIRENT64_HDR + nlen + 1 + 7) & ~7ULL;
@@ -677,6 +746,9 @@ void syscall_dispatch(trap_frame_t *tf)
         break;
     case QK_SYS_lseek:
         ret = sys_lseek(a1, a2, a3);
+        break;
+    case QK_SYS_ioctl:
+        ret = sys_ioctl(a1, a2, a3);
         break;
     case QK_SYS_dup2:
         ret = sys_dup2(a1, a2);

@@ -62,6 +62,7 @@
 #define QK_EINVAL          22
 #define QK_ENFILE          23
 #define QK_EMFILE          24
+#define QK_ENOTTY          25
 #define QK_ENOSPC          28
 #define QK_ESPIPE          29
 #define QK_EROFS           30
@@ -101,6 +102,7 @@
 
 /* d_type values in struct qk_dirent64. */
 #define QK_DT_UNKNOWN 0
+#define QK_DT_CHR     2
 #define QK_DT_DIR     4
 #define QK_DT_REG     8
 
@@ -138,6 +140,18 @@ struct qk_timespec {
 struct qk_timeval {
     long tv_sec;
     long tv_usec;
+};
+
+/* ioctl() on a terminal (the console fds 0..2 or /dev/console, /dev/tty,
+ * /dev/tty0, /dev/ttyS0): QK_TIOCGWINSZ fills a struct qk_winsize with the
+ * 80x25 text-mode geometry. Other descriptors return -QK_ENOTTY. */
+#define QK_TIOCGWINSZ 0x5413
+
+struct qk_winsize {
+    unsigned short ws_row;
+    unsigned short ws_col;
+    unsigned short ws_xpixel;
+    unsigned short ws_ypixel;
 };
 
 /* Entry returned by getdents64(). d_name is a NUL-terminated variable-length
