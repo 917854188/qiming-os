@@ -17,6 +17,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential nasm binutils qemu-system-x86 python3
 
+      - name: Show toolchain versions
+        run: |
+          gcc --version | head -1
+          nasm -v
+          qemu-system-x86_64 --version | head -1
+
       - name: Build kernel and image
         run: make
 
@@ -27,6 +33,15 @@ jobs:
         env:
           QEMU_MEM: 1536M
         run: python3 scripts/test.py
+
+      - name: QEMU boot diagnostics (on failure)
+        if: failure()
+        run: |
+          timeout 15 qemu-system-x86_64 -drive format=raw,file=build/qiming.img -m 2048M \
+            -display none -serial null -monitor none -no-reboot \
+            -d int,cpu_reset,guest_errors -D /tmp/qemu.log || true
+          grep -n -E 'check_exception|v=|Triple|CPU Reset|realmode|error' /tmp/qemu.log | tail -40 || true
+          tail -40 /tmp/qemu.log || true
 
       - name: Upload disk image
         uses: actions/upload-artifact@v4
