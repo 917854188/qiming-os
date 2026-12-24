@@ -359,12 +359,17 @@ static void cmd_run(char *arg)
         ksnprintf(path, sizeof(path), "/bin/%s", argv[0]);
 
     int status = -1;
+    /* Keep preemption off from spawn until the "started" line is out, so a
+     * freshly runnable child can never print before its parent shell does. */
+    u64 flags = irq_save();
     int pid = proc_spawn_path_argv(path, (const char *const *)argv, argc);
     if (pid < 0) {
+        irq_restore(flags);
         kprintf("run: cannot start %s\n", path);
         return;
     }
     kprintf("run: started pid %d (ring 3)\n", pid);
+    irq_restore(flags);
     if (proc_wait(pid, &status) != 0) {
         kprintf("run: wait failed\n");
         return;
@@ -375,12 +380,15 @@ static void cmd_run(char *arg)
 static void cmd_runuser(void)
 {
     int status = -1;
+    u64 flags = irq_save();
     int pid = proc_spawn_init();
     if (pid < 0) {
+        irq_restore(flags);
         kprintf("runuser: failed to load /sbin/init from the ramfs\n");
         return;
     }
     kprintf("runuser: started pid %d (ring 3)\n", pid);
+    irq_restore(flags);
     if (proc_wait(pid, &status) != 0) {
         kprintf("runuser: wait failed\n");
         return;
@@ -391,12 +399,15 @@ static void cmd_runuser(void)
 static void cmd_runfault(void)
 {
     int status = -1;
+    u64 flags = irq_save();
     int pid = proc_spawn_fault();
     if (pid < 0) {
+        irq_restore(flags);
         kprintf("runfault: failed to load the fault demo\n");
         return;
     }
     kprintf("runfault: started pid %d (ring 3)\n", pid);
+    irq_restore(flags);
     if (proc_wait(pid, &status) != 0) {
         kprintf("runfault: wait failed\n");
         return;

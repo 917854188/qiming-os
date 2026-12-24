@@ -399,8 +399,12 @@ def main():
             # the serial console, then leave with a non-zero exit status.
             inter_start = s.cursor
             s.send("run /bin/sh")
-            s.wait_for("run: started pid 24 (ring 3)", 15.0, start=inter_start)
-            prompt_pos = s.wait_for("$ ", 15.0, start=inter_start)
+            started_pos = s.wait_for("run: started pid 24 (ring 3)", 15.0,
+                                     start=inter_start)
+            # The freshly spawned user shell can be scheduled and print its
+            # "$ " prompt before the parent shell prints the "started" line,
+            # so look for the prompt after the started line, not before it.
+            prompt_pos = s.wait_for("$ ", 15.0, start=started_pos)
             seg = s.snapshot()[inter_start:prompt_pos].decode(errors="replace")
             check("sh: /bin/sh starts interactively and prints a prompt",
                   "run: started pid 24 (ring 3)" in seg, seg)
