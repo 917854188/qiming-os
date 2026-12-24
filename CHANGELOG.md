@@ -17,7 +17,8 @@ All notable user-visible changes are recorded here. The format follows
   helpers, kernel heap, preemptive round-robin kernel-thread scheduler, serial
   command shell, in-kernel self-tests.
 - Tooling: `tools/mkimage.py` disk image builder, `scripts/test.py` headless
-  QEMU test suite, `scripts/ppm2png.py`, `tools/setup-server.sh`.
+  QEMU test suite, `scripts/screenshot.sh` headless VGA capture,
+  `scripts/ppm2png.py`, `tools/setup-server.sh`, `tools/add-spdx.sh`.
 - Open-source governance files: `LICENSE` (GPL-2.0), `CONTRIBUTING.md`, `DCO`,
   `GOVERNANCE.md`, `MAINTAINERS`, `CODE_OF_CONDUCT.md`, issue/PR templates, CI.
 - Documentation: architecture, boot protocol, syscall ABI draft, package format

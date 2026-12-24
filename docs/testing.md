@@ -25,6 +25,9 @@ Requirements: `qemu-system-x86_64`, Python 3.8+, `make`, `gcc`, `ld`,
 QEMU has no VGA output with `-display none`, so use one of:
 
 ```sh
+# one-shot: boot headless, dump the VGA text screen, convert to PNG
+scripts/screenshot.sh build/screen.png
+
 # serial log to file
 qemu-system-x86_64 -drive format=raw,file=build/qiming.img -m 256M \
   -display none -serial file:/tmp/serial.log -monitor stdio -no-reboot

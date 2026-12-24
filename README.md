@@ -5,6 +5,8 @@ C and x86-64 assembly. It is developed in the open so that anyone can study it,
 modify it, and build their own distribution from it — the same model the Linux
 kernel and its distributions follow.
 
+![QimingOS booting in QEMU](docs/boot.png)
+
 - License: **GPL-2.0-only** (see [LICENSE](LICENSE))
 - Target: x86-64 PC, BIOS boot, QEMU `qemu-system-x86_64`
 - Status: early boot + kernel services (v0.1 not released yet)
@@ -16,7 +18,8 @@ boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, self-tests
 tools/      mkimage.py (disk image builder), setup-server.sh (dev box setup)
-scripts/    test.py (headless QEMU test suite), ppm2png.py (screenshot convert)
+scripts/    test.py (headless QEMU test suite), screenshot.sh (headless VGA
+            capture), ppm2png.py (screenshot convert)
 docs/       architecture, boot protocol, syscall ABI, release and distro model
 ```
 
