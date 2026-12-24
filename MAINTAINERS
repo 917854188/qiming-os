@@ -1,0 +1,51 @@
+# QimingOS MAINTAINERS
+#
+# One entry per subsystem. Format:
+#   SUBSYSTEM NAME
+#   M: Name <email>            (required)
+#   R: Reviewer Name <email>   (optional)
+#   S: Supported | Maintained | Orphan | Obsolete
+#   F: path patterns touched by this subsystem
+#
+# Descriptions and the full list of files are in docs/architecture.md.
+# Until the list grows, the lead maintains all areas.
+
+GENERAL / PROJECT LEAD
+M: QimingOS Lead <lead@qiming-os.example>
+S: Maintained
+F: *
+
+BOOT CHAIN
+M: QimingOS Lead <lead@qiming-os.example>
+S: Maintained
+F: boot/
+
+MEMORY MANAGEMENT
+M: QimingOS Lead <lead@qiming-os.example>
+S: Maintained
+F: kernel/pmm.* kernel/paging.* kernel/kheap.* kernel/layout.h
+
+INTERRUPTS / TIMERS / INPUT
+M: QimingOS Lead <lead@qiming-os.example>
+S: Maintained
+F: kernel/idt.* kernel/interrupts.asm kernel/pic.* kernel/pit.* kernel/keyboard.* kernel/input.*
+
+SCHEDULER
+M: QimingOS Lead <lead@qiming-os.example>
+S: Maintained
+F: kernel/sched.*
+
+CONSOLE / SERIAL / PRINTF
+M: QimingOS Lead <lead@qiming-os.example>
+S: Maintained
+F: kernel/console.* kernel/serial.* kernel/printf.*
+
+BUILD / TOOLS / TESTS
+M: QimingOS Lead <lead@qiming-os.example>
+S: Maintained
+F: Makefile tools/ scripts/
+
+DOCUMENTATION / UAPI
+M: QimingOS Lead <lead@qiming-os.example>
+S: Maintained
+F: docs/ kernel/bootinfo.h

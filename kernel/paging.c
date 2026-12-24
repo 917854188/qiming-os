@@ -1,0 +1,141 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#include "paging.h"
+#include "layout.h"
+#include "io.h"
+#include "pmm.h"
+#include "string.h"
+
+/* PML4 built by boot/stage2.asm at physical 0x1000. */
+#define BOOT_PML4_PHYS 0x1000ULL
+
+#define ADDR_MASK 0x000FFFFFFFFFF000ULL
+
+static inline u64 *pt_virt(u64 pa)
+{
+    return (u64 *)(pa + PHYS_BASE);
+}
+
+u64 *paging_kernel_pml4(void)
+{
+    return pt_virt(BOOT_PML4_PHYS);
+}
+
+u64 paging_kernel_pml4_phys(void)
+{
+    return BOOT_PML4_PHYS;
+}
+
+void paging_init(void)
+{
+    u64 *pml4 = paging_kernel_pml4();
+
+    /* Remove the low identity mapping: any stray null-pointer or physical
+     * address dereference now faults instead of silently succeeding. */
+    pml4[0] = 0;
+
+    /* Flush the TLB (reloading CR3 flushes all non-global entries). */
+    write_cr3(BOOT_PML4_PHYS);
+}
+
+bool paging_map(u64 *pml4, u64 va, u64 pa, u64 flags)
+{
+    if ((va & 0xFFF) != 0 || (pa & 0xFFF) != 0)
+        return false;
+    /* Only the low 512 GiB window (PML4[0]) is available for fresh maps. */
+    if ((va >> 48) != 0)
+        return false;
+
+    u64 *tbl = pml4;
+    for (int level = 3; level >= 1; level--) {
+        u64 idx = (va >> (12 + 9 * level)) & 0x1FF;
+        u64 entry = tbl[idx];
+        if (entry & PTE_PRESENT) {
+            if (entry & PTE_PS)
+                return false; /* a large page already covers this range */
+            tbl = pt_virt(entry & ADDR_MASK);
+        } else {
+            u64 np = pmm_alloc_frame();
+            if (!np)
+                return false;
+            memset(pt_virt(np), 0, PAGE_SIZE);
+            tbl[idx] = np | PTE_PRESENT | PTE_RW | PTE_USER;
+            tbl = pt_virt(np);
+        }
+    }
+
+    u64 idx = (va >> 12) & 0x1FF;
+    if (tbl[idx] & PTE_PRESENT)
+        return false;
+    tbl[idx] = pa | flags | PTE_PRESENT;
+    invlpg(va);
+    return true;
+}
+
+void paging_unmap(u64 *pml4, u64 va)
+{
+    if ((va >> 48) != 0)
+        return;
+
+    u64 *tbl = pml4;
+    u64 *path[3]; /* entries pointing to PML4 child, PDPT child, PD child */
+
+    for (int level = 3; level >= 1; level--) {
+        u64 idx = (va >> (12 + 9 * level)) & 0x1FF;
+        u64 entry = tbl[idx];
+        if (!(entry & PTE_PRESENT) || (entry & PTE_PS))
+            return;
+        path[3 - level] = &tbl[idx];
+        tbl = pt_virt(entry & ADDR_MASK);
+    }
+
+    u64 pidx = (va >> 12) & 0x1FF;
+    if (!(tbl[pidx] & PTE_PRESENT))
+        return;
+    tbl[pidx] = 0;
+    invlpg(va);
+
+    /* Free page tables that became empty, bottom-up. */
+    for (int lvl = 2; lvl >= 0; lvl--) {
+        bool empty = true;
+        for (int i = 0; i < 512; i++) {
+            if (tbl[i] & PTE_PRESENT) {
+                empty = false;
+                break;
+            }
+        }
+        if (!empty)
+            break;
+        u64 pa = *path[lvl] & ADDR_MASK;
+        *path[lvl] = 0;
+        pmm_free_frame(pa);
+        tbl = (lvl > 0) ? pt_virt(*path[lvl - 1] & ADDR_MASK) : NULL;
+    }
+}
+
+u64 paging_translate(u64 *pml4, u64 va)
+{
+    u64 *tbl = pml4;
+    for (int level = 3; level >= 1; level--) {
+        u64 idx = (va >> (12 + 9 * level)) & 0x1FF;
+        u64 entry = tbl[idx];
+        if (!(entry & PTE_PRESENT))
+            return 0;
+        if (entry & PTE_PS) {
+            u64 base, mask;
+            if (level == 1) { /* 2 MiB page */
+                base = entry & ADDR_MASK & ~((1ULL << 21) - 1);
+                mask = (1ULL << 21) - 1;
+            } else { /* 1 GiB page */
+                base = entry & ADDR_MASK & ~((1ULL << 30) - 1);
+                mask = (1ULL << 30) - 1;
+            }
+            return base | (va & mask);
+        }
+        tbl = pt_virt(entry & ADDR_MASK);
+    }
+
+    u64 entry = tbl[(va >> 12) & 0x1FF];
+    if (!(entry & PTE_PRESENT))
+        return 0;
+    return (entry & ADDR_MASK) | (va & 0xFFF);
+}

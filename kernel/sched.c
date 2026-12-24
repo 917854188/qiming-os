@@ -1,0 +1,239 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#include "sched.h"
+#include "layout.h"
+#include "string.h"
+#include "io.h"
+#include "pmm.h"
+
+/*
+ * Preemptive round-robin scheduler for kernel threads.
+ *
+ * Every thread owns a kernel stack. Interrupts are taken on the currently
+ * running thread's stack (all threads run at ring 0 in one address space),
+ * and the interrupt exit path in interrupts.asm hands the saved trap frame
+ * pointer to sched_on_irq_exit(), which may return a different thread's
+ * frame. Context switching is therefore just "return another rsp".
+ */
+
+extern void thread_trampoline(void); /* interrupts.asm */
+extern void thread_exit(void);       /* interrupts.asm */
+
+static thread_t threads[MAX_THREADS];
+static int current = -1;          /* slot of the running thread; -1 before first capture */
+static int next_tid = 1;
+static volatile int need_resched;
+static volatile int sched_active;
+static u64 pending_free_phys;     /* stack of a thread that exited, freed later */
+
+static int live_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_THREADS; i++) {
+        if (threads[i].state == THREAD_RUNNABLE || threads[i].state == THREAD_RUNNING)
+            n++;
+    }
+    return n;
+}
+
+void sched_init(void)
+{
+    memset(threads, 0, sizeof(threads));
+    strncpy(threads[0].name, "idle", sizeof(threads[0].name) - 1);
+    threads[0].id = 0;
+    threads[0].state = THREAD_RUNNING;
+    next_tid = 1;
+    current = -1;
+    need_resched = 0;
+    sched_active = 0;
+    pending_free_phys = 0;
+}
+
+int sched_create(const char *name, void (*entry)(void))
+{
+    u64 flags = irq_save();
+
+    int slot = -1;
+    for (int i = 0; i < MAX_THREADS; i++) {
+        if (threads[i].state == THREAD_UNUSED || threads[i].state == THREAD_DEAD) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        irq_restore(flags);
+        return -1;
+    }
+
+    u64 pa = pmm_alloc_frames(THREAD_STACK_PAGES);
+    if (!pa) {
+        irq_restore(flags);
+        return -1;
+    }
+
+    u64 stack = (u64)phys_to_virt(pa);
+    memset((void *)stack, 0, THREAD_STACK_PAGES * PAGE_SIZE);
+    u64 top = ALIGN_DOWN(stack + THREAD_STACK_PAGES * PAGE_SIZE, 16);
+
+    trap_frame_t *tf = (trap_frame_t *)(top - sizeof(trap_frame_t));
+    tf->rip = (u64)thread_trampoline;
+    tf->cs = 0x08;
+    tf->rflags = 0x202; /* IF = 1: interrupts are enabled when the thread starts */
+    tf->rsp = top;
+    tf->ss = 0x10;
+    tf->rdi = (u64)entry; /* thread_trampoline calls rdi */
+
+    threads[slot].rsp = (u64)tf;
+    threads[slot].stack_phys = pa;
+    threads[slot].ticks = 0;
+    threads[slot].id = next_tid++;
+    threads[slot].state = THREAD_RUNNABLE;
+    strncpy(threads[slot].name, name, sizeof(threads[slot].name) - 1);
+    threads[slot].name[sizeof(threads[slot].name) - 1] = '\0';
+
+    int id = threads[slot].id;
+    irq_restore(flags);
+    return id;
+}
+
+void sched_yield(void)
+{
+    __asm__ volatile("int %0" : : "i"(VEC_YIELD) : "memory");
+}
+
+void sched_tick(void)
+{
+    if (current < 0)
+        return;
+    threads[current].ticks++;
+    if (live_count() > 1)
+        need_resched = 1;
+}
+
+u64 sched_on_irq_exit(u64 rsp)
+{
+    trap_frame_t *tf = (trap_frame_t *)rsp;
+
+    /* Exceptions (other than the yield vector) never reschedule. */
+    if (tf->vector < 32)
+        return rsp;
+
+    u64 flags = irq_save();
+    if (sched_active) {
+        irq_restore(flags);
+        return rsp;
+    }
+    sched_active = 1;
+
+    /* Safe reclamation point: we are running on the current thread's stack,
+     * never on the stack of a thread that exited earlier. */
+    if (pending_free_phys) {
+        u64 pa = pending_free_phys;
+        pending_free_phys = 0;
+        pmm_free_frames(pa, THREAD_STACK_PAGES);
+    }
+
+    if (current < 0) {
+        current = 0; /* the main/idle thread is captured lazily here */
+        threads[0].state = THREAD_RUNNING;
+    }
+
+    threads[current].rsp = rsp;
+    if (threads[current].state == THREAD_RUNNING)
+        threads[current].state = THREAD_RUNNABLE;
+
+    if (need_resched || tf->vector == VEC_YIELD) {
+        need_resched = 0;
+        int next = -1;
+        for (int k = 1; k <= MAX_THREADS; k++) {
+            int i = (current + k) % MAX_THREADS;
+            if (threads[i].state == THREAD_RUNNABLE) {
+                next = i;
+                break;
+            }
+        }
+        if (next >= 0) {
+            threads[next].state = THREAD_RUNNING;
+            if (next != current)
+                rsp = threads[next].rsp;
+            current = next;
+        } else {
+            threads[current].state = THREAD_RUNNING;
+        }
+    } else {
+        threads[current].state = THREAD_RUNNING;
+    }
+
+    sched_active = 0;
+    irq_restore(flags);
+    return rsp;
+}
+
+u64 sched_exit_current(void)
+{
+    /* Called with interrupts disabled (cli in thread_exit). */
+    int me = current;
+
+    if (me >= 0) {
+        u64 old_pending = pending_free_phys;
+        u64 stack = threads[me].stack_phys;
+        /* Reap the slot immediately so `threads` no longer lists exited
+         * threads and the slot can be reused by the next sched_create(). */
+        threads[me].state = THREAD_UNUSED;
+        threads[me].rsp = 0;
+        threads[me].stack_phys = 0;
+        threads[me].ticks = 0;
+        threads[me].name[0] = '\0';
+        pending_free_phys = stack;
+        if (old_pending && old_pending != pending_free_phys)
+            pmm_free_frames(old_pending, THREAD_STACK_PAGES);
+    }
+
+    int start = (me < 0) ? 0 : me;
+    int next = -1;
+    for (int k = 1; k <= MAX_THREADS; k++) {
+        int i = (start + k) % MAX_THREADS;
+        if (threads[i].state == THREAD_RUNNABLE) {
+            next = i;
+            break;
+        }
+    }
+    if (next < 0)
+        next = 0; /* the idle thread never exits */
+
+    threads[next].state = THREAD_RUNNING;
+    current = next;
+    return threads[next].rsp;
+}
+
+const char *sched_current_name(void)
+{
+    return threads[current < 0 ? 0 : current].name;
+}
+
+int sched_current_id(void)
+{
+    return threads[current < 0 ? 0 : current].id;
+}
+
+int sched_live_count(void)
+{
+    return live_count();
+}
+
+const thread_t *sched_threads(int *count)
+{
+    if (count)
+        *count = MAX_THREADS;
+    return threads;
+}
+
+const char *sched_state_name(thread_state_t s)
+{
+    switch (s) {
+    case THREAD_RUNNABLE: return "runnable";
+    case THREAD_RUNNING:  return "running";
+    case THREAD_DEAD:     return "dead";
+    case THREAD_UNUSED:
+    default:              return "unused";
+    }
+}

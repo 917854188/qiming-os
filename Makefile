@@ -1,0 +1,65 @@
+# QimingOS build system
+# Requires: gcc, ld, objcopy, nasm, python3, qemu-system-x86_64
+
+CC      := gcc
+LD      := ld
+NASM    := nasm
+OBJCOPY := objcopy
+PYTHON  := python3
+
+BUILD   := build
+
+CFLAGS  := -std=gnu11 -ffreestanding -fno-pie -fno-pic -mcmodel=kernel \
+           -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mno-80387 \
+           -fno-stack-protector -fno-asynchronous-unwind-tables \
+           -Wall -Wextra -Wno-unused-parameter -O2 -Ikernel
+LDFLAGS := -nostdlib -z max-page-size=0x1000 -T kernel/linker.ld
+ASMFLAGS := -f elf64
+
+KERNEL_C   := $(wildcard kernel/*.c)
+KERNEL_ASM := kernel/entry.asm kernel/interrupts.asm
+KERNEL_OBJS := $(patsubst kernel/%.c,$(BUILD)/obj/%.o,$(KERNEL_C)) \
+               $(patsubst kernel/%.asm,$(BUILD)/obj/%.o,$(KERNEL_ASM))
+
+.PHONY: all kernel boot image run test clean
+
+all: image
+
+kernel: $(BUILD)/kernel.bin
+boot: $(BUILD)/stage1.bin $(BUILD)/stage2.bin
+image: $(BUILD)/qiming.img
+
+run: image
+	qemu-system-x86_64 -drive format=raw,file=$(BUILD)/qiming.img -m 256M \
+		-display none -serial stdio -monitor none -no-reboot
+
+test: image
+	$(PYTHON) scripts/test.py
+
+clean:
+	rm -rf $(BUILD)
+
+$(BUILD)/obj/%.o: kernel/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/obj/%.o: kernel/%.asm
+	@mkdir -p $(dir $@)
+	$(NASM) $(ASMFLAGS) $< -o $@
+
+$(BUILD)/kernel.elf: $(KERNEL_OBJS) kernel/linker.ld
+	$(LD) $(LDFLAGS) -o $@ $(KERNEL_OBJS)
+
+$(BUILD)/kernel.bin: $(BUILD)/kernel.elf
+	$(OBJCOPY) -O binary $< $@
+
+$(BUILD)/stage1.bin: boot/stage1.asm
+	@mkdir -p $(BUILD)
+	$(NASM) -f bin $< -o $@
+
+$(BUILD)/stage2.bin: boot/stage2.asm
+	@mkdir -p $(BUILD)
+	$(NASM) -f bin $< -o $@
+
+$(BUILD)/qiming.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin tools/mkimage.py
+	$(PYTHON) tools/mkimage.py $@ $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin

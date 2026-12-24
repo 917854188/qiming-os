@@ -1,0 +1,60 @@
+# QimingOS
+
+QimingOS is a from-scratch hobby operating system with its own kernel, written in
+C and x86-64 assembly. It is developed in the open so that anyone can study it,
+modify it, and build their own distribution from it — the same model the Linux
+kernel and its distributions follow.
+
+- License: **GPL-2.0-only** (see [LICENSE](LICENSE))
+- Target: x86-64 PC, BIOS boot, QEMU `qemu-system-x86_64`
+- Status: early boot + kernel services (v0.1 not released yet)
+
+## Repository layout
+
+```
+boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
+kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
+            physical/virtual memory, heap, scheduler, self-tests
+tools/      mkimage.py (disk image builder), setup-server.sh (dev box setup)
+scripts/    test.py (headless QEMU test suite), ppm2png.py (screenshot convert)
+docs/       architecture, boot protocol, syscall ABI, release and distro model
+```
+
+## Building and testing
+
+Development happens on a Linux machine (Debian/Ubuntu recommended). Run
+`tools/setup-server.sh` once to install the toolchain, then:
+
+```sh
+make            # build build/qiming.img (bootable raw disk image)
+make run        # boot it in QEMU (serial output on the terminal)
+make test       # run the headless QEMU self-test suite
+```
+
+Documentation:
+
+- [docs/architecture.md](docs/architecture.md) — design overview
+- [docs/boot-protocol.md](docs/boot-protocol.md) — boot chain and `boot_info`
+- [docs/syscall-abi.md](docs/syscall-abi.md) — user/kernel ABI (planned v1)
+- [docs/open-source-model.md](docs/open-source-model.md) — releases, distributions,
+  governance and how to fork
+- [docs/package-format.md](docs/package-format.md) — `.qpk` package format draft
+- [docs/roadmap.md](docs/roadmap.md) — milestones M0–M5 and release criteria
+- [docs/testing.md](docs/testing.md) — QEMU test suite and boot debugging
+- [CHANGELOG.md](CHANGELOG.md) — user-visible changes
+
+## Contributing
+
+Everyone is welcome to send patches. See [CONTRIBUTING.md](CONTRIBUTING.md) for
+the workflow (git + Developer Certificate of Origin, **no copyright
+assignment**), coding style, and test expectations. Big changes should start as
+an RFC issue. Maintainers are listed in [MAINTAINERS](MAINTAINERS).
+
+## Distributions
+
+QimingOS follows the kernel/distribution split: this repository contains the
+kernel, boot protocol and tooling only. Anyone may take a tagged release, change
+it, and publish their own distribution under its own name. See
+[docs/open-source-model.md](docs/open-source-model.md) and
+[docs/boot-protocol.md](docs/boot-protocol.md) for the rules that make this
+possible.

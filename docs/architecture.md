@@ -1,0 +1,63 @@
+# QimingOS Architecture (as of v0.0, pre-release)
+
+QimingOS is a small x86-64 operating system with its own kernel. This document
+describes what exists today; planned work is marked *planned*.
+
+## Boot chain
+
+1. **stage1** (`boot/stage1.asm`, 512 bytes at LBA 0, loaded by the BIOS at
+   `0x7C00`): sets up segments/stack, reads 40 sectors (LBA 1..40) to linear
+   `0xA000` via INT 13h extensions (DAP), then far-jumps to `0x0A00:0x0000`.
+2. **stage2** (`boot/stage2.asm`, linked `ORG 0xA000`): enables A20 via port
+   `0x92`, collects an E820 map (max 64 entries at `0x8100`), loads the kernel
+   boot header (LBA 64) and flat kernel body (LBA 65..) into a bounce buffer at
+   `0x10000`, writes `boot_info` at `0x8000`, builds 4-level page tables, enters
+   long mode, copies the kernel to physical `0x100000`, and jumps to
+   `0xFFFFFFFF80100000`.
+3. **kernel entry** (`kernel/entry.asm`): sets the kernel boot stack, zeroes
+   `.bss`, passes the physical `boot_info` pointer through the physmap
+   (`0xFFFFFFFFC0008000`) to `kernel_main`, which never returns.
+
+See [boot-protocol.md](boot-protocol.md) for the exact contract.
+
+## Virtual address space
+
+| Range | Use |
+|---|---|
+| `0xFFFFFFFF80000000`–`0xFFFFFFFFBFFFFFFF` | kernel window, 2 MiB pages mapped to phys `0`–`1 GiB`; kernel linked at `0xFFFFFFFF80100000` (= phys `0x100000`) |
+| `0xFFFFFFFFC0000000`–`0xFFFFFFFFFFFFFFFF` | physmap, 2 MiB pages mapped to phys `0`–`1 GiB` |
+| low addresses `0`–`1 GiB` | identity map during boot (kernel still uses it in early init) |
+
+Derived helpers live in `kernel/layout.h`. *Planned:* user address space with
+higher-half kernel isolation, per-process page tables.
+
+## Kernel subsystems
+
+| Subsystem | Files | Notes |
+|---|---|---|
+| Console / serial / printf | `console.c`, `serial.c`, `printf.c` | COM1 (115200 8N1) + VGA text mode output; `kprintf`/`panic` |
+| CPU / GDT | `cpu.c` | GDT + flat segments; **TSS and ring 3 are planned** |
+| Interrupts | `idt.c`, `interrupts.asm`, `pic.c` | IDT, exception handlers, IRQ dispatch, 8259 PIC remap |
+| Timer | `pit.c` | PIT at ~100 Hz, tick counter |
+| Input | `keyboard.c`, `input.c` | PS/2 keyboard scancode set 1 decoder, ring buffer, line editing |
+| Physical memory | `pmm.c` | bitmap allocator over E820 usable RAM, reserves kernel/boot regions |
+| Virtual memory | `paging.c` | walks the boot page tables; map/unmap/inspect, 2 MiB pages at first |
+| Heap | `kheap.c` | simple free-list allocator on top of PMM |
+| Scheduler | `sched.c` | kernel threads with round-robin preemption; `threads`, `demo` commands |
+| Shell / self-test | `main.c`, `selftest.c` | serial command shell; `selftest` runs in-kernel checks |
+| Panic | `panic.c` | prints message and halts |
+
+## Planned work (not in tree yet)
+
+- User mode: ring 3, TSS, per-process address spaces, ELF64 loader.
+- Syscalls: `syscall` instruction entry, ABI defined in [syscall-abi.md](syscall-abi.md).
+- Filesystems: VFS + ramfs + QFS/FAT32, block layer + ATA/AHCI driver.
+- Kernel modules, Kconfig-style configuration, SMP, networking.
+
+## Build
+
+`Makefile` builds `build/kernel.elf` / `kernel.bin` with freestanding C11 flags
+(`-mcmodel=kernel -mno-red-zone -mno-sse -mno-80387`, no stack protector),
+links at `0xFFFFFFFF80100000` (`kernel/linker.ld`), and `tools/mkimage.py`
+assembles the disk image. `scripts/test.py` boots the image headless in QEMU
+and drives the serial shell.
