@@ -9,6 +9,7 @@
 #include "cpu.h"
 #include "string.h"
 #include "vfs.h"
+#include "pipe.h"
 #include <qiming/syscall.h>
 
 #define MAX_PROCS 16
@@ -65,6 +66,34 @@ static int alloc_proc_slot(void)
             return i;
     }
     return -1;
+}
+
+/* Fresh processes start with stdin/stdout/stderr on the console. */
+static void init_console_fds(struct proc *p)
+{
+    memset(p->fds, 0, sizeof(p->fds));
+    for (int fd = 0; fd < 3; fd++) {
+        p->fds[fd].used = 1;
+        p->fds[fd].console = 1;
+        p->fds[fd].flags = (fd == 0) ? QK_O_RDONLY : QK_O_WRONLY;
+    }
+}
+
+/* Drop every descriptor of `p`, releasing pipe end references. */
+static void release_fds(struct proc *p)
+{
+    for (int fd = 0; fd < PROC_MAX_FDS; fd++) {
+        struct qk_file *f = &p->fds[fd];
+        if (!f->used)
+            continue;
+        if (f->pipe) {
+            if ((f->flags & QK_O_ACCMODE) == QK_O_WRONLY)
+                pipe_release_write(f->pipe);
+            else
+                pipe_release_read(f->pipe);
+        }
+    }
+    memset(p->fds, 0, sizeof(p->fds));
 }
 
 /* Map USER_STACK_PAGES zeroed writable pages ending at USER_STACK_TOP.
@@ -218,7 +247,7 @@ static int spawn_image_argv(const u8 *image, u64 size, const char *name,
     procs[idx].pml4 = pml4;
     procs[idx].exited = 0;
     procs[idx].exit_code = 0;
-    memset(procs[idx].fds, 0, sizeof(procs[idx].fds));
+    init_console_fds(&procs[idx]);
     procs[idx].cwd = vfs_root();
     strncpy(procs[idx].name, name, sizeof(procs[idx].name) - 1);
     procs[idx].name[sizeof(procs[idx].name) - 1] = '\0';
@@ -329,8 +358,17 @@ int proc_fork(const trap_frame_t *tf)
     strncpy(procs[idx].name, parent->name, sizeof(procs[idx].name) - 1);
     procs[idx].name[sizeof(procs[idx].name) - 1] = '\0';
     /* The child inherits the open file table and current directory; offsets
-     * are independent copies. */
+     * are independent copies.  Pipe ends are shared descriptions, so each
+     * inherited end adds a reference. */
     memcpy(procs[idx].fds, parent->fds, sizeof(procs[idx].fds));
+    for (int fd = 0; fd < PROC_MAX_FDS; fd++) {
+        if (!procs[idx].fds[fd].used || !procs[idx].fds[fd].pipe)
+            continue;
+        if ((procs[idx].fds[fd].flags & QK_O_ACCMODE) == QK_O_WRONLY)
+            pipe_retain_write(procs[idx].fds[fd].pipe);
+        else
+            pipe_retain_read(procs[idx].fds[fd].pipe);
+    }
     procs[idx].cwd = parent->cwd ? parent->cwd : vfs_root();
 
     irq_restore(flags);
@@ -527,6 +565,9 @@ void proc_exit_current(int status)
     if (p) {
         p->exit_code = status;
         p->exited = 1;
+        /* Release open files (and pipe end references) at exit time so that
+         * a reader sees EOF even before the parent reaps the zombie. */
+        release_fds(p);
     }
     /* Leave the dying address space before the scheduler reaps the thread;
      * the scheduler switches CR3/TSS on the next context switch. */
@@ -616,12 +657,19 @@ int copy_to_user(u64 uva, const void *src, size_t n)
 
 /* ---- per-process file table and current directory --------------------- */
 
-struct qk_file *proc_fd_get(int fd)
+struct qk_file *proc_fd_get_any(int fd)
 {
     struct proc *p = proc_current();
-    if (!p || fd < 3 || fd >= PROC_MAX_FDS)
+    if (!p || fd < 0 || fd >= PROC_MAX_FDS)
         return NULL;
     return p->fds[fd].used ? &p->fds[fd] : NULL;
+}
+
+struct qk_file *proc_fd_get(int fd)
+{
+    if (fd < 3)
+        return NULL;
+    return proc_fd_get_any(fd);
 }
 
 int proc_fd_alloc(struct vfs_node *node, u32 flags)
@@ -631,6 +679,7 @@ int proc_fd_alloc(struct vfs_node *node, u32 flags)
         return -QK_EPERM;
     for (int fd = 3; fd < PROC_MAX_FDS; fd++) {
         if (!p->fds[fd].used) {
+            memset(&p->fds[fd], 0, sizeof(p->fds[fd]));
             p->fds[fd].node = node;
             p->fds[fd].offset = 0;
             p->fds[fd].flags = flags;
@@ -641,13 +690,66 @@ int proc_fd_alloc(struct vfs_node *node, u32 flags)
     return -QK_EMFILE;
 }
 
+int proc_fd_alloc_pipe(struct qk_pipe *pipe, u32 flags)
+{
+    struct proc *p = proc_current();
+    if (!p)
+        return -QK_EPERM;
+    for (int fd = 3; fd < PROC_MAX_FDS; fd++) {
+        if (!p->fds[fd].used) {
+            memset(&p->fds[fd], 0, sizeof(p->fds[fd]));
+            p->fds[fd].pipe = pipe;
+            p->fds[fd].flags = flags;
+            p->fds[fd].used = 1;
+            return fd;
+        }
+    }
+    return -QK_EMFILE;
+}
+
+static void close_fd_entry(struct qk_file *f)
+{
+    if (!f->used)
+        return;
+    if (f->pipe) {
+        if ((f->flags & QK_O_ACCMODE) == QK_O_WRONLY)
+            pipe_release_write(f->pipe);
+        else
+            pipe_release_read(f->pipe);
+    }
+    memset(f, 0, sizeof(*f));
+}
+
 int proc_fd_close(int fd)
 {
     struct proc *p = proc_current();
-    if (!p || fd < 3 || fd >= PROC_MAX_FDS || !p->fds[fd].used)
+    if (!p || fd < 0 || fd >= PROC_MAX_FDS || !p->fds[fd].used)
         return -QK_EBADF;
-    memset(&p->fds[fd], 0, sizeof(p->fds[fd]));
+    close_fd_entry(&p->fds[fd]);
     return 0;
+}
+
+int proc_dup2(int oldfd, int newfd)
+{
+    struct proc *p = proc_current();
+    if (!p || oldfd < 0 || oldfd >= PROC_MAX_FDS || newfd < 0 || newfd >= PROC_MAX_FDS)
+        return -QK_EBADF;
+    struct qk_file *old = proc_fd_get_any(oldfd);
+    if (!old)
+        return -QK_EBADF;
+    if (oldfd == newfd)
+        return newfd;
+    if (p->fds[newfd].used)
+        close_fd_entry(&p->fds[newfd]);
+    p->fds[newfd] = *old;
+    p->fds[newfd].used = 1;
+    if (p->fds[newfd].pipe) {
+        if ((p->fds[newfd].flags & QK_O_ACCMODE) == QK_O_WRONLY)
+            pipe_retain_write(p->fds[newfd].pipe);
+        else
+            pipe_retain_read(p->fds[newfd].pipe);
+    }
+    return newfd;
 }
 
 struct vfs_node *proc_cwd(void)

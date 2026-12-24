@@ -55,8 +55,15 @@ per-process descriptor tables and current directories, a `run PATH [ARGS...]`
 shell command, and the separate
 [qiming-userland](https://github.com/917854188/qiming-userland) repository
 (`sh`, `echo`, `cat`, `ls` on a tiny freestanding C library) whose programs
-are packed into the initrd as `/bin/*`. The headless suite passes 89/89
-checks at 2 GiB, 88/88 at 1536M and 87/87 at 1024M. Not yet: pipes, signals
+are packed into the initrd as `/bin/*`. Slice 1.5 adds pipes and redirection:
+`pipe` and `dup2` syscalls with 16 kernel 4 KiB pipe buffers, `read`/`write`
+on pipe descriptors (non-blocking when data is ready, yielding while empty or
+full, `-EPIPE` without readers, EOF when all write ends close), pipe end
+reference counting across `fork`/`dup2`/`close`/exit, a boot pipe demo in
+`/sbin/init` (`fork` + `dup2` + `execve("/bin/echo")` read back by the
+parent), and `qiming-userland`'s `sh` now supports `|` pipelines (up to four
+stages) and `<`/`>`/`>>` redirections. The headless suite passes 97/97
+checks at 2 GiB, 96/96 at 1536M and 95/95 at 1024M. Not yet: signals
 (`kill`), `brk`/`mmap`, `mkdir`/`unlink` syscalls, and the kernel shell being
 replaced by `/bin/sh` running as pid 1 in ring 3.
 
@@ -69,7 +76,7 @@ replaced by `/bin/sh` running as pid 1 in ring 3.
   `cat`, `ls` (separate repository `qiming-userland`, done: commit `3320f51`).
 - Exit criteria: kernel boots, loads `/sbin/init` from image, shell prompt in
   ring 3, selftest + CI cover a fork/exec/pipe demo; ABI document marked v1
-  and frozen. (Still open: pipes and the ring-3 login shell.)
+  and frozen. (Still open: the ring-3 login shell.)
 
 ## M3 — Filesystems, block layer, drivers
 

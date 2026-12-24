@@ -41,7 +41,7 @@ Positive integers returned negated in `RAX`. v1 reserves: `EPERM=1`,
 `ENOENT=2`, `ESRCH=3`, `EINTR=4`, `EIO=5`, `E2BIG=7`, `EBADF=9`, `ECHILD=10`,
 `EAGAIN=11`, `ENOMEM=12`, `EACCES=13`, `EFAULT=14`, `EBUSY=16`, `EEXIST=17`,
 `ENOTDIR=20`, `EISDIR=21`, `EINVAL=22`, `ENFILE=23`, `EMFILE=24`, `ENOSPC=28`,
-`ESPIPE=29`, `EROFS=30`, `ERANGE=34`, `ENAMETOOLONG=36`, `ENOSYS=38`,
+`ESPIPE=29`, `EROFS=30`, `EPIPE=32`, `ERANGE=34`, `ENAMETOOLONG=36`, `ENOSYS=38`,
 `ENOTEMPTY=39`.
 (Matches the common Linux numbering so ports of existing code stay simple.)
 
@@ -51,17 +51,18 @@ Numbers are frozen once v0.1 is released; entries marked *planned* are the
 intended initial set and may still be reordered before that release. Entries
 marked **implemented** are live in the kernel today. `include/uapi/qiming/syscall.h`
 defines the numbers (`QK_SYS_*`), error numbers (`QK_E*`, returned negated),
-open flags (`QK_O_*`) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
+open flags (`QK_O_*`), file-type bits (`QK_S_IF*`, including `QK_S_IFIFO` for
+pipe descriptors) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 
 | # | Name | Signature | Notes |
 |---|---|---|---|
-| 0 | `read` | `read(fd, buf, len)` | **implemented**: `fd` 0 reads one line from the console (echoed, edited with backspace/delete, returned with its trailing `\n`, `\r` normalized to `\n`; blocks by yielding while no input is available, returns 0 at end of input, and at most `len` bytes, so bytes past `len` in the line are dropped); a file fd reads up to `len` bytes from its current offset and advances it, returning 0 at end of file, `-EBADF` for a bad or write-only fd, `-EISDIR` for a directory, `-EFAULT` for a bad user buffer |
-| 1 | `write` | `write(fd, buf, len)` | **implemented**: `fd` 1 (stdout) or 2 (stderr); copies the user buffer in 256-byte chunks and returns the bytes written, or `-EFAULT` on an unmapped user buffer (bytes already written are returned if a later chunk faults) |
+| 0 | `read` | `read(fd, buf, len)` | **implemented**: a console fd (default fd 0) reads one line from the console (echoed, edited with backspace/delete, returned with its trailing `\n`, `\r` normalized to `\n`; blocks by yielding while no input is available, returns 0 at end of input, and at most `len` bytes, so bytes past `len` in the line are dropped); a file fd reads up to `len` bytes from its current offset and advances it, returning 0 at end of file; a pipe fd returns up to `len` bytes available in the pipe buffer (the kernel returns at once when it has data, at most 256 bytes per call, and blocks by yielding while the buffer is empty and some writer is open; returns 0 once all write ends are closed); `-EBADF` for a bad or write-only fd, `-EISDIR` for a directory, `-EFAULT` for a bad user buffer |
+| 1 | `write` | `write(fd, buf, len)` | **implemented**: writes to a console fd (default fd 1 stdout, fd 2 stderr), a file fd (from the current offset, extending the file, honouring `O_APPEND`) or a pipe fd (up to the free space in the 4 KiB pipe buffer, blocking by yielding while the buffer is full; returns `-EPIPE` if no read end is open); copies the user buffer in 256-byte chunks and returns the bytes written, or `-EFAULT` on an unmapped user buffer (bytes already written are returned if a later chunk faults) |
 | 2 | `open` | `open(path, flags, mode)` | **implemented**: flags (`QK_O_*`): access mode `O_RDONLY=0`, `O_WRONLY=1`, `O_RDWR=2` (`O_ACCMODE=3`), plus `O_CREAT=0100`, `O_TRUNC=01000`, `O_APPEND=02000` (octal, matching Linux values); `mode` is ignored; a relative `path` is resolved against the process's current directory; opening a directory is allowed in read-only mode (for `getdents64`), write flags on it return `-EISDIR`; returns the lowest free fd `0..15` (`-EMFILE` if the process has no free slot), `-ENOENT` if missing without `O_CREAT`, `-ENOTDIR` for a non-directory component, `-EISDIR` for `O_CREAT` on an existing directory, `-ENAMETOOLONG`, `-ENOSPC` if the ramfs cannot create the file, `-EFAULT` on a bad path or `-EINVAL` for an unknown flag bit |
-| 3 | `close` | `close(fd)` | **implemented**: closes a file fd (ends the process's use of the open file description, whose current offset is per process); `-EBADF` for an invalid fd; closing 0/1/2 is allowed and makes those descriptors invalid until reopened |
+| 3 | `close` | `close(fd)` | **implemented**: closes a file, console or pipe descriptor (ending the process's use of it; a file's current offset is per process, closing a pipe end may wake blocked readers/writers and delivers EOF to readers once the last write end closes); `-EBADF` for an invalid fd; closing 0/1/2 is allowed and makes those descriptors invalid until reopened |
 | 4 | `stat` | `stat(path, buf)` | **implemented**: writes `struct qk_stat` (`u64 st_size`, `u32 st_mode`, `u32 st_pad`) to `buf`; `st_mode` is `S_IFREG=0100000` or `S_IFDIR=0040000`; relative paths resolve against the current directory; `-ENOENT`, `-ENOTDIR`, `-ENAMETOOLONG`, `-EFAULT` |
-| 5 | `fstat` | `fstat(fd, buf)` | **implemented**: like `stat` for an open fd; `-EBADF` if the fd is not open |
-| 6 | `lseek` | `lseek(fd, off, whence)` | **implemented**: `whence` is `SEEK_SET=0`, `SEEK_CUR=1` or `SEEK_END=2`; `off` may be negative but the resulting offset must be `>= 0`; the offset may be past current end of file (a subsequent write extends the file with zero bytes); returns the new absolute offset; `-EBADF` for a bad fd, `-EINVAL` for a bad `whence` or resulting negative offset, `-ESPIPE` on fd 0 |
+| 5 | `fstat` | `fstat(fd, buf)` | **implemented**: like `stat` for an open fd (a console fd reports `S_IFCHR=0020000`, a pipe fd `S_IFIFO=0010000`, with a zero size); `-EBADF` if the fd is not open |
+| 6 | `lseek` | `lseek(fd, off, whence)` | **implemented**: `whence` is `SEEK_SET=0`, `SEEK_CUR=1` or `SEEK_END=2`; `off` may be negative but the resulting offset must be `>= 0`; the offset may be past current end of file (a subsequent write extends the file with zero bytes); returns the new absolute offset; `-EBADF` for a bad fd, `-EINVAL` for a bad `whence` or resulting negative offset, `-ESPIPE` on a console or pipe fd |
 | 7 | `mmap` | `mmap(addr, len, prot, flags, fd, off)` | file-backed and anonymous |
 | 8 | `munmap` | `munmap(addr, len)` | |
 | 9 | `brk` | `brk(addr)` | returns new break |
@@ -72,8 +73,8 @@ open flags (`QK_O_*`) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 14 | `getpid` | `getpid()` | **implemented** |
 | 15 | `kill` | `kill(pid, sig)` | basic signals only at first |
 | 16 | `ioctl` | `ioctl(fd, cmd, arg)` | device-specific, see UAPI headers |
-| 17 | `dup2` | `dup2(oldfd, newfd)` | |
-| 18 | `pipe` | `pipe(fds)` | |
+| 17 | `dup2` | `dup2(oldfd, newfd)` | **implemented**: makes `newfd` refer to the same open file description as `oldfd` (file, console or pipe; a pipe reference is retained), closing whatever `newfd` referred to before; if `oldfd == newfd` and it is valid nothing changes; returns `newfd`; `-EBADF` for an invalid `oldfd` or an out-of-range `newfd`, `-EINVAL` if `newfd` is negative |
+| 18 | `pipe` | `pipe(fds)` | **implemented**: creates a pipe with a 4 KiB buffer and returns two descriptors through the `int fds[2]` user array: `fds[0]` is the read end, `fds[1]` the write end (both read/write capable on the underlying description, but only the respective operation is valid); `-EMFILE` if the process has fewer than two free fds, `-EFAULT` if `fds` cannot be written, `-ENOMEM` if the pipe table is full; pipe data is a kernel buffer shared by all duplicated/inherited descriptors, so `fork` children inherit the pipe ends and closing the last write end makes readers see EOF |
 | 19 | `getcwd` | `getcwd(buf, size)` | **implemented**: writes the absolute path of the current directory (without a trailing `/`, root is `/`) plus a NUL terminator to `buf`; returns the length of the path excluding NUL; `-ERANGE` if `size` is too small (or 0), `-EFAULT` on a bad buffer |
 | 20 | `chdir` | `chdir(path)` | **implemented**: changes the process's current directory (path relative to the current directory, `/` absolute); the directory is pinned by the VFS node, so removing it is not required; `-ENOENT`, `-ENOTDIR` if not a directory, `-EACCES` if not searchable (not enforced yet), `-EFAULT` on a bad path |
 | 21 | `mkdir` | `mkdir(path, mode)` | |

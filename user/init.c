@@ -8,6 +8,8 @@
  *
  *   fork()                          -> child exits with status 42, parent reaps it
  *   fork() + execve("/bin/hello")   -> child replaced by another program
+ *   pipe() + fork() + dup2() + execve("/bin/echo")
+ *                                   -> child writes into the pipe, parent reads it
  *   wait4()                         -> receives the encoded child status
  *   getpid(), write(), nanosleep(), sched_yield(), exit()
  */
@@ -134,6 +136,59 @@ void qk_start(long *sp)
         write_str(" status ");
         write_num(status);
         write_str("\n");
+    }
+
+    /* 3. pipe() + fork() + dup2() + execve(): capture /bin/echo output. */
+    int fds[2];
+    long pr = syscall3(QK_SYS_pipe, (long)fds, 0, 0);
+    if (pr != 0) {
+        write_str("init: pipe failed: ");
+        write_num(pr);
+        write_str("\n");
+    } else {
+        pid = syscall3(QK_SYS_fork, 0, 0, 0);
+        if (pid < 0) {
+            write_str("init: fork failed: ");
+            write_num(pid);
+            write_str("\n");
+            syscall3(QK_SYS_close, fds[0], 0, 0);
+            syscall3(QK_SYS_close, fds[1], 0, 0);
+        } else if (pid == 0) {
+            syscall3(QK_SYS_dup2, fds[1], 1, 0);
+            syscall3(QK_SYS_close, fds[0], 0, 0);
+            syscall3(QK_SYS_close, fds[1], 0, 0);
+            char *eargv[3];
+            eargv[0] = "echo";
+            eargv[1] = "hello via pipe";
+            eargv[2] = 0;
+            long er = syscall3(QK_SYS_execve, (long)"/bin/echo", (long)eargv, 0);
+            write_str("init: child: execve failed: ");
+            write_num(er);
+            write_str("\n");
+            for (;;)
+                syscall3(QK_SYS_exit, 127, 0, 0);
+        } else {
+            int status = -1;
+            syscall3(QK_SYS_close, fds[1], 0, 0);
+            char buf[64];
+            long n = syscall3(QK_SYS_read, fds[0], (long)buf, sizeof(buf) - 1);
+            if (n > 0) {
+                buf[n] = 0;
+                write_str("init: pipe got: ");
+                write_str(buf);
+            } else {
+                write_str("init: pipe read failed: ");
+                write_num(n);
+                write_str("\n");
+            }
+            syscall3(QK_SYS_close, fds[0], 0, 0);
+            long w = syscall4(QK_SYS_wait4, pid, (long)&status, 0, 0);
+            write_str("init: wait4 -> ");
+            write_num(w);
+            write_str(" status ");
+            write_num(status);
+            write_str("\n");
+        }
     }
 
     struct qk_timespec ts;

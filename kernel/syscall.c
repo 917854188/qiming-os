@@ -7,6 +7,7 @@
 #include "input.h"
 #include "sched.h"
 #include "vfs.h"
+#include "pipe.h"
 #include "string.h"
 #include "types.h"
 #include <qiming/syscall.h>
@@ -51,23 +52,36 @@ static i64 console_write_user(u64 ubuf, u64 len)
     return (i64)done;
 }
 
-/* Write to stdout/stderr (1, 2) or to an open file (fd >= 3). */
+/* Write to the console (fds 0..2 by default), a pipe, or an open file. */
 static i64 sys_write(u64 fd, u64 ubuf, u64 len)
 {
-    if (fd == 1 || fd == 2) {
-        if (len == 0)
-            return 0;
-        return console_write_user(ubuf, len);
-    }
-    struct qk_file *f = proc_fd_get((int)fd);
+    struct qk_file *f = proc_fd_get_any((int)fd);
     if (!f)
         return -QK_EBADF;
     if ((f->flags & QK_O_ACCMODE) == QK_O_RDONLY)
         return -QK_EBADF;
-    if (!f->node || f->node->type != VFS_TYPE_FILE)
-        return -QK_EBADF;
     if (len == 0)
         return 0;
+    if (f->console)
+        return console_write_user(ubuf, len);
+
+    if (f->pipe) {
+        char kbuf[256];
+        u64 done = 0;
+        while (done < len) {
+            size_t chunk = (size_t)MIN((u64)sizeof(kbuf), len - done);
+            if (copy_from_user(kbuf, ubuf + done, chunk) != 0)
+                return done ? (i64)done : -QK_EFAULT;
+            i64 w = pipe_write_buf(f->pipe, kbuf, chunk);
+            if (w < 0)
+                return done ? (i64)done : w;
+            done += (u64)w;
+        }
+        return (i64)done;
+    }
+
+    if (!f->node || f->node->type != VFS_TYPE_FILE)
+        return -QK_EBADF;
     if (f->flags & QK_O_APPEND)
         f->offset = f->node->size;
 
@@ -88,12 +102,18 @@ static i64 sys_write(u64 fd, u64 ubuf, u64 len)
     return (i64)done;
 }
 
-/* Read stdin (fd 0) as a line from the console, or bytes from an open file. */
+/* Read a line from the console, or bytes from a pipe or an open file. */
 static i64 sys_read(u64 fd, u64 ubuf, u64 len)
 {
     if (len == 0)
         return 0;
-    if (fd == 0) {
+    struct qk_file *f = proc_fd_get_any((int)fd);
+    if (!f)
+        return -QK_EBADF;
+    if ((f->flags & QK_O_ACCMODE) == QK_O_WRONLY)
+        return -QK_EBADF;
+
+    if (f->console) {
         char kbuf[256];
         size_t cap = (size_t)MIN((u64)sizeof(kbuf), len);
         size_t count = 0;
@@ -125,11 +145,20 @@ static i64 sys_read(u64 fd, u64 ubuf, u64 len)
             return -QK_EFAULT;
         return (i64)count;
     }
-    struct qk_file *f = proc_fd_get((int)fd);
-    if (!f)
-        return -QK_EBADF;
-    if ((f->flags & QK_O_ACCMODE) == QK_O_WRONLY)
-        return -QK_EBADF;
+
+    if (f->pipe) {
+        char kbuf[256];
+        size_t chunk = (size_t)MIN((u64)sizeof(kbuf), len);
+        i64 r = pipe_read_buf(f->pipe, kbuf, chunk);
+        if (r < 0)
+            return r;
+        if (r == 0)
+            return 0; /* EOF: all writers closed */
+        if (copy_to_user(ubuf, kbuf, (size_t)r) != 0)
+            return -QK_EFAULT;
+        return r;
+    }
+
     if (!f->node)
         return -QK_EBADF;
     if (f->node->type == VFS_TYPE_DIR)
@@ -152,6 +181,44 @@ static i64 sys_read(u64 fd, u64 ubuf, u64 len)
             break;
     }
     return (i64)done;
+}
+
+static i64 sys_pipe(u64 ufds)
+{
+    struct qk_pipe *p = pipe_create();
+    if (!p)
+        return -QK_ENFILE;
+    p->readers = 1;
+    p->writers = 1;
+    int rfd = proc_fd_alloc_pipe(p, QK_O_RDONLY);
+    if (rfd < 0) {
+        pipe_release_read(p);
+        pipe_release_write(p);
+        return rfd;
+    }
+    int wfd = proc_fd_alloc_pipe(p, QK_O_WRONLY);
+    if (wfd < 0) {
+        proc_fd_close(rfd);
+        pipe_release_write(p);
+        return wfd;
+    }
+    int fds[2];
+    fds[0] = rfd;
+    fds[1] = wfd;
+    if (copy_to_user(ufds, fds, sizeof(fds)) != 0) {
+        proc_fd_close(rfd);
+        proc_fd_close(wfd);
+        return -QK_EFAULT;
+    }
+    return 0;
+}
+
+static i64 sys_dup2(u64 uold, u64 unew)
+{
+    if ((i64)uold < 0 || (i64)uold >= PROC_MAX_FDS ||
+        (i64)unew < 0 || (i64)unew >= PROC_MAX_FDS)
+        return -QK_EBADF;
+    return proc_dup2((int)uold, (int)unew);
 }
 
 static i64 sys_openat(u64 dirfd, u64 upath, u64 flags, u64 mode)
@@ -206,8 +273,6 @@ static i64 sys_openat(u64 dirfd, u64 upath, u64 flags, u64 mode)
 
 static i64 sys_close(u64 fd)
 {
-    if (fd <= 2)
-        return 0;
     if (fd >= PROC_MAX_FDS)
         return -QK_EBADF;
     return proc_fd_close((int)fd);
@@ -215,8 +280,12 @@ static i64 sys_close(u64 fd)
 
 static i64 sys_lseek(u64 fd, u64 uoff, u64 whence)
 {
-    struct qk_file *f = proc_fd_get((int)fd);
-    if (!f || !f->node)
+    struct qk_file *f = proc_fd_get_any((int)fd);
+    if (!f)
+        return -QK_EBADF;
+    if (f->console || f->pipe)
+        return -QK_ESPIPE;
+    if (!f->node)
         return -QK_EBADF;
     if (f->node->type != VFS_TYPE_FILE)
         return -QK_ESPIPE;
@@ -280,14 +349,19 @@ static i64 sys_fstat(u64 fd, u64 ustat)
 {
     struct qk_stat st;
     memset(&st, 0, sizeof(st));
-    if (fd <= 2) {
+    struct qk_file *f = proc_fd_get_any((int)fd);
+    if (!f)
+        return -QK_EBADF;
+    if (f->console) {
         st.st_mode = QK_S_IFCHR | 0666;
         st.st_size = 0;
-    } else {
-        struct qk_file *f = proc_fd_get((int)fd);
-        if (!f || !f->node)
-            return -QK_EBADF;
+    } else if (f->pipe) {
+        st.st_mode = QK_S_IFIFO | 0600;
+        st.st_size = 0;
+    } else if (f->node) {
         fill_stat(f->node, &st);
+    } else {
+        return -QK_EBADF;
     }
     if (copy_to_user(ustat, &st, sizeof(st)) != 0)
         return -QK_EFAULT;
@@ -522,6 +596,12 @@ void syscall_dispatch(trap_frame_t *tf)
         break;
     case QK_SYS_lseek:
         ret = sys_lseek(a1, a2, a3);
+        break;
+    case QK_SYS_dup2:
+        ret = sys_dup2(a1, a2);
+        break;
+    case QK_SYS_pipe:
+        ret = sys_pipe(a1);
         break;
     case QK_SYS_getcwd:
         ret = sys_getcwd(a1, a2);

@@ -174,6 +174,9 @@ def main():
               "hello: from execve, argc=2 argv[1]=from execve" in boot, boot)
         check("init: wait4 reaps the exec'd child with status 0",
               "init: wait4 -> 3 status 0" in boot, boot)
+        check("init: pipe demo: child execs /bin/echo into a pipe",
+              "init: pipe got: hello via pipe" in boot
+              and "init: wait4 -> 4 status 0" in boot, boot)
         check("init: init exited with status 0",
               "[boot] /sbin/init exited with status 0" in boot, boot)
 
@@ -285,18 +288,21 @@ def main():
         print(out)
         print("------------------------")
         check("runuser: init started in ring 3",
-              "runuser: started pid 4 (ring 3)" in out, out)
+              "runuser: started pid 5 (ring 3)" in out, out)
         check("runuser: init syscall write works", "init: hello from ring 3" in out, out)
-        check("runuser: init getpid returns 4", "init: getpid -> 4" in out, out)
-        check("runuser: fork child gets pid 5 and exits with status 42",
+        check("runuser: init getpid returns 5", "init: getpid -> 5" in out, out)
+        check("runuser: fork child gets pid 6 and exits with status 42",
               "init: child: after fork, exiting 42" in out
-              and "init: wait4 -> 5 status 10752" in out, out)
+              and "init: wait4 -> 6 status 10752" in out, out)
         check("runuser: second child execve()s /bin/hello",
               "hello: from execve, argc=2 argv[1]=from execve" in out
-              and "init: wait4 -> 6 status 0" in out, out)
+              and "init: wait4 -> 7 status 0" in out, out)
+        check("runuser: pipe child execs echo and parent reads it",
+              "init: pipe got: hello via pipe" in out
+              and "init: wait4 -> 8 status 0" in out, out)
         check("runuser: init nanosleep works", "init: nanosleep done" in out, out)
         check("runuser: init exited with status 0",
-              "runuser: pid 4 exited with status 0" in out, out)
+              "runuser: pid 5 exited with status 0" in out, out)
         out = s.command("threads")
         check("runuser: shell still alive after user process",
               "shell" in out and "running" in out, out)
@@ -306,13 +312,14 @@ def main():
         print("---- runuser output (second run) ----")
         print(out)
         print("-------------------------------------")
-        check("runuser: second process gets pid 7",
-              "runuser: started pid 7 (ring 3)" in out, out)
-        check("runuser: second init forked children 8 and 9",
-              "init: wait4 -> 8 status 10752" in out
-              and "init: wait4 -> 9 status 0" in out, out)
+        check("runuser: second process gets pid 9",
+              "runuser: started pid 9 (ring 3)" in out, out)
+        check("runuser: second init forked children 10, 11 and 12",
+              "init: wait4 -> 10 status 10752" in out
+              and "init: wait4 -> 11 status 0" in out
+              and "init: wait4 -> 12 status 0" in out, out)
         check("runuser: second init finished",
-              "runuser: pid 7 exited with status 0" in out, out)
+              "runuser: pid 9 exited with status 0" in out, out)
 
         # Ring-3 fault isolation: a user process that touches address 0 must
         # be killed with SIGSEGV (status 139) while the kernel and shell live on.
@@ -321,16 +328,16 @@ def main():
         print(out)
         print("------------------------")
         check("runfault: faulting program started",
-              "runfault: started pid 10 (ring 3)" in out, out)
+              "runfault: started pid 13 (ring 3)" in out, out)
         check("runfault: user program printed before faulting",
               "fault: about to write to NULL" in out, out)
         check("runfault: #PF reported for the user process",
-              "[fault] pid 10 (fault): CPU exception 14 (#PF page fault)" in out
+              "[fault] pid 13 (fault): CPU exception 14 (#PF page fault)" in out
               and "cr2=0x0000000000000000" in out, out)
         check("runfault: process killed by signal 11",
               "killed by signal 11 (status 139)" in out, out)
         check("runfault: wait reports status 139",
-              "runfault: pid 10 exited with status 139" in out, out)
+              "runfault: pid 13 exited with status 139" in out, out)
         check("runfault: kernel survived the user fault",
               "KERNEL PANIC" not in out and "The system has been halted" not in out, out)
         out = s.command("echo alive-after-fault")
@@ -340,29 +347,29 @@ def main():
 
         # Userland programs from the separate qiming-userland repository,
         # shipped in the initrd when the kernel is built with USERLAND_DIR.
-        # Pid accounting: runfault was pid 10, so the kernel shell's `run`
-        # starts at pid 11; every external command a program forks takes the
+        # Pid accounting: runfault was pid 13, so the kernel shell's `run`
+        # starts at pid 14; every external command a program forks takes the
         # next pid.
         if has_userland:
             out = s.command("run /bin/echo hello from userland", timeout=15.0)
             check("run: /bin/echo prints its arguments",
                   "hello from userland" in out
-                  and "run: pid 11 exited with status 0" in out, out)
+                  and "run: pid 14 exited with status 0" in out, out)
 
             out = s.command("run /bin/cat /etc/motd", timeout=15.0)
             check("run: /bin/cat reads /etc/motd through open/read/close",
                   "hello from the ramfs" in out
-                  and "run: pid 12 exited with status 0" in out, out)
+                  and "run: pid 15 exited with status 0" in out, out)
 
             out = s.command("run /bin/ls /bin", timeout=15.0)
             check("run: /bin/ls lists /bin with getdents64/stat",
                   all(name in out for name in ("sh", "echo", "cat", "ls", "hello"))
-                  and "run: pid 13 exited with status 0" in out, out)
+                  and "run: pid 16 exited with status 0" in out, out)
 
             out = s.command("run /bin/ls -l /etc", timeout=15.0)
             check("run: /bin/ls -l shows the stat size of motd",
                   "motd" in out and "39" in out
-                  and "run: pid 14 exited with status 0" in out, out)
+                  and "run: pid 17 exited with status 0" in out, out)
 
             out = s.command('run /bin/sh -c "echo sh-works; ls /bin"', timeout=15.0)
             print("---- sh -c output ----")
@@ -370,26 +377,26 @@ def main():
             print("----------------------")
             check("run: /bin/sh -c runs builtins and a forked command",
                   "sh-works" in out and "echo" in out and "cat" in out
-                  and "run: pid 15 exited with status 0" in out, out)
+                  and "run: pid 18 exited with status 0" in out, out)
 
             out = s.command('run /bin/sh -c "exit 7"', timeout=15.0)
             check("run: sh -c exit code propagates to wait4",
-                  "run: pid 17 exited with status 7" in out, out)
+                  "run: pid 20 exited with status 7" in out, out)
 
             out = s.command('run /bin/sh -c "nosuchcmd"', timeout=15.0)
             check("run: sh reports a missing command and exits 127",
                   "sh: nosuchcmd: not found" in out
-                  and "run: pid 18 exited with status 127" in out, out)
+                  and "run: pid 21 exited with status 127" in out, out)
 
             out = s.command('run /bin/sh -c "cat /nope"', timeout=15.0)
             check("run: cat error propagates as exit status 1",
                   "cat: /nope: no such file or directory" in out
-                  and "run: pid 20 exited with status 1" in out, out)
+                  and "run: pid 23 exited with status 1" in out, out)
 
             out = s.command('run /bin/sh -c "cd /etc; pwd; ls"', timeout=15.0)
             check("run: sh cd builtin and pwd work; ls inherits the cwd",
                   "/etc" in out and "motd" in out
-                  and "run: pid 22 exited with status 0" in out, out)
+                  and "run: pid 25 exited with status 0" in out, out)
 
             out = s.command("run /nonexistent", timeout=10.0)
             check("run: missing program is reported without spawning",
@@ -399,7 +406,7 @@ def main():
             # the serial console, then leave with a non-zero exit status.
             inter_start = s.cursor
             s.send("run /bin/sh")
-            started_pos = s.wait_for("run: started pid 24 (ring 3)", 15.0,
+            started_pos = s.wait_for("run: started pid 27 (ring 3)", 15.0,
                                      start=inter_start)
             # The freshly spawned user shell can be scheduled and print its
             # "$ " prompt before the parent shell prints the "started" line,
@@ -407,7 +414,7 @@ def main():
             prompt_pos = s.wait_for("$ ", 15.0, start=started_pos)
             seg = s.snapshot()[inter_start:prompt_pos].decode(errors="replace")
             check("sh: /bin/sh starts interactively and prints a prompt",
-                  "run: started pid 24 (ring 3)" in seg, seg)
+                  "run: started pid 27 (ring 3)" in seg, seg)
             s.cursor = prompt_pos + 2
 
             def sh_cmd(cmd, timeout=10.0):
@@ -439,13 +446,50 @@ def main():
             end = s.wait_prompt(10.0)
             seg = s.snapshot()[exit_start:end].decode(errors="replace")
             check("sh: exit builtin returns 5 to the qiming shell",
-                  "run: pid 24 exited with status 5" in seg, seg)
+                  "run: pid 27 exited with status 5" in seg, seg)
             s.cursor = end + len(PROMPT.encode())
 
             out = s.command("run echo bare-name-ok", timeout=15.0)
             check("run: bare program names resolve in /bin",
                   out.count("bare-name-ok") >= 2
-                  and "run: pid 28 exited with status 0" in out, out)
+                  and "run: pid 31 exited with status 0" in out, out)
+
+            # Pipes and redirections in qiming-sh: `echo | cat` moves data
+            # through a kernel pipe, `>`/`>>`/`<` use the ramfs.
+            out = s.command('run /bin/sh -c "echo pipe-from-sh | cat"', timeout=15.0)
+            print("---- sh pipe output ----")
+            print(out)
+            print("-----------------------")
+            check("sh: pipeline echo | cat moves data through a pipe",
+                  out.count("pipe-from-sh") >= 2
+                  and "run: pid 32 exited with status 0" in out, out)
+
+            out = s.command('run /bin/sh -c "echo redirected > /redir.txt; cat /redir.txt"',
+                            timeout=15.0)
+            check("sh: output redirection writes a ramfs file and cat reads it",
+                  out.count("redirected") >= 2
+                  and "run: pid 35 exited with status 0" in out, out)
+            out = s.command("run /bin/cat /redir.txt", timeout=15.0)
+            check("sh: the redirected file exists in the ramfs",
+                  "redirected" in out
+                  and "run: pid 38 exited with status 0" in out, out)
+
+            out = s.command(
+                'run /bin/sh -c "echo two >> /redir.txt; cat < /redir.txt"',
+                timeout=15.0)
+            check("sh: append redirection and input redirection work",
+                  "redirected" in out and "two" in out
+                  and "run: pid 39 exited with status 0" in out, out)
+
+            out = s.command('run /bin/sh -c "echo three | cat | cat"', timeout=15.0)
+            check("sh: three-stage pipeline works",
+                  "three" in out
+                  and "run: pid 42 exited with status 0" in out, out)
+
+            out = s.command('run /bin/sh -c "echo x | cat /nope"', timeout=15.0)
+            check("sh: last pipeline stage sets the shell exit status",
+                  "cat: /nope: no such file or directory" in out
+                  and "run: pid 46 exited with status 1" in out, out)
         else:
             print("---- qiming-userland programs not in the initrd; skipping ----")
 

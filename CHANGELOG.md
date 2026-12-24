@@ -34,7 +34,7 @@ All notable user-visible changes are recorded here. The format follows
 - Self-tests (M1): heap failure paths, 64-block heap stress with content
   guards and coalescing, paging map/translate/unmap/remap, high-physmap access
   above 1 GiB, scheduler sleep/wake with timer preemption, spinlock, `#BP`
-  breakpoint return; 13 checks total.
+  breakpoint return; 16 checks total.
 - User mode (M2 slice 1): GDT ring-3 selectors (`0x1B` data / `0x23` code)
   and per-process kernel stack (`TSS.rsp0`); per-process page tables with
   higher-half kernel isolation and teardown; static ELF64 loader
@@ -96,18 +96,34 @@ All notable user-visible changes are recorded here. The format follows
   `../qiming-userland`) and packs `/bin/sh`, `/bin/echo`, `/bin/cat` and
   `/bin/ls` into the initrd (7 files); CI checks the repository out and builds
   with it. Tested through the `run` command, including a scripted interactive
-  `run /bin/sh` session.
+  `run /bin/sh` session. `sh` also supports `|` pipelines and `<`/`>`/`>>`
+  redirections (see the pipe entry below).
+- Pipes and redirections (M2 slice 1.5): `pipe` (16 kernel 4 KiB ring buffers
+  with reader/writer counts) and `dup2` syscalls; `read`/`write` dispatch on
+  console, file and pipe descriptors (pipe read returns the bytes available and
+  yields while the buffer is empty with a writer open, EOF when all write ends
+  close; pipe write yields while full and returns `-EPIPE` without readers);
+  per-process `struct qk_file` holds a pipe reference that `fork`/`dup2`
+  retain and `close`/exit release; `QK_EPIPE` and `QK_S_IFIFO` added to the
+  UAPI header; `/sbin/init` now also runs a pipe demo (`fork` + `dup2` of the
+  write end + `execve("/bin/echo")`, parent reads `hello via pipe` and reaps
+  the child), so the init demo consumes pids 2, 3 and 4. `qiming-userland`'s
+  `sh` gained `|` pipelines (up to four stages), `<`/`>`/`>>` redirections,
+  and keeps builtins in the shell process for simple commands.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
-  selftest, eight boot-time checks for `/sbin/init` (started as pid 1,
-  `fork`, `execve` of `/bin/hello`, `wait4` statuses 10752 and 0, exit 0),
-  two `runuser` round trips through ring 3 (children reaped with `wait4`),
-  the ramfs (`ls /`, `cat /etc/motd`), the block layer (`lsblk`,
-  `blkread ata0 64 1`), the fault-isolation demo (`runfault` -> status
-  139, shell alive) and — when the userland is packed — the `run`/`sh`
-  scenarios described above; defaults to `-m 2048M` (89 checks; `QEMU_MEM=1536M`
-  gives 88, `QEMU_MEM=1024M` gives 87), and CI runs the 2048M and 1536M
-  matrices.
+  selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
+  `fork`, `execve` of `/bin/hello`, `wait4` statuses 10752, 0 and 0 for the
+  pipe child, the pipe demo output, exit 0), two `runuser` round trips through
+  ring 3 (children reaped with `wait4`; pids shifted to 5/6/7/8 and 9/10/11/12
+  because init now forks three children), the ramfs (`ls /`, `cat /etc/motd`),
+  the block layer (`lsblk`, `blkread ata0 64 1`), the fault-isolation demo
+  (`runfault` -> status 139, shell alive) and — when the userland is packed —
+  the `run`/`sh` scenarios described above plus pipe/redirection scenarios
+  (`echo | cat`, `echo > file` + `cat`, `>>` append and `<` input redirection,
+  a three-stage pipeline, last-stage exit status); defaults to `-m 2048M`
+  (97 checks; `QEMU_MEM=1536M` gives 96, `QEMU_MEM=1024M` gives 95), and CI
+  runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/etc/motd` plus `/bin/sh`,
   `/bin/echo`, `/bin/cat`, `/bin/ls` when `qiming-userland` is present
   (7 files; the boot log reports `ramfs mounted at / (7 files, ...)`, or 3

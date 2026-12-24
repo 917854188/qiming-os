@@ -15,10 +15,13 @@ kernel and its distributions follow.
   from the ramfs as pid 1 and waits for it), a ramfs/VFS mounted from an
   embedded initrd reachable from user space through the file syscalls
   (`read`, `write`, `open`, `close`, `stat`, `fstat`, `lseek`, `openat`,
-  `getcwd`, `chdir`, `getdents64`), a first block layer (ramdisk `ram0`,
+  `getcwd`, `chdir`, `getdents64`), pipes and descriptor redirection
+  (`pipe`, `dup2`, `-EPIPE`, pipe ends inherited across `fork`/`execve`, a
+  pipe demo in `/sbin/init`), a first block layer (ramdisk `ram0`,
   ATA PIO `ata0`) and userland programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
-  (`sh`, `echo`, `cat`, `ls`, packed into the initrd as `/bin/*`) work today
+  (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
+  packed into the initrd as `/bin/*`) work today
   (v0.1 not released yet)
 
 ## Repository layout

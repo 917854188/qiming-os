@@ -65,6 +65,7 @@
 #define QK_ENOSPC          28
 #define QK_ESPIPE          29
 #define QK_EROFS           30
+#define QK_EPIPE           32
 #define QK_ERANGE          34
 #define QK_ENAMETOOLONG    36
 #define QK_ENOSYS          38
@@ -96,6 +97,7 @@
 #define QK_S_IFDIR 0040000
 #define QK_S_IFREG 0100000
 #define QK_S_IFCHR 0020000
+#define QK_S_IFIFO 0010000
 
 struct qk_timespec {
     long tv_sec;

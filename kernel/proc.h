@@ -9,17 +9,21 @@
 #define USER_STACK_PAGES 4           /* 16 KiB user stack */
 #define USER_ADDR_LIMIT  (1ULL << 47) /* user addresses must be below this */
 
-/* Per-process open file table. File descriptors 0, 1 and 2 are the console
- * (stdin, stdout, stderr) and are handled by the syscall layer; regular file
- * descriptors start at 3 and index this table directly. */
+/* Per-process open file table. File descriptors 0..15 index this table
+ * directly.  Descriptors 0, 1 and 2 start out as the console (stdin, stdout,
+ * stderr) and may be replaced with dup2(); other descriptors start at 3. */
 #define PROC_MAX_FDS 16
 struct vfs_node;
+struct qk_pipe;
 
 struct qk_file {
     struct vfs_node *node;
+    struct qk_pipe *pipe;
     u64 offset;
     u32 flags;
     u32 used;
+    u32 console; /* 1 for the default stdin/stdout/stderr console entries */
+    u32 pad;
 };
 
 /* Initialize the process table. Call once before spawning processes. */
@@ -89,12 +93,23 @@ int copy_to_user(u64 uva, const void *src, size_t n);
  * process, or NULL if the descriptor is invalid or closed. */
 struct qk_file *proc_fd_get(int fd);
 
+/* Like proc_fd_get() but also accepts the console/replaced descriptors 0..2. */
+struct qk_file *proc_fd_get_any(int fd);
+
 /* Allocate the lowest free file descriptor (>= 3) for `node`. Returns the
  * descriptor or -QK_EMFILE if the table is full. */
 int proc_fd_alloc(struct vfs_node *node, u32 flags);
 
-/* Close file descriptor `fd` (>= 3). Returns 0 or -QK_EBADF. */
+/* Allocate the lowest free file descriptor (>= 3) for the read or write end
+ * of a pipe (flags selects QK_O_RDONLY / QK_O_WRONLY). */
+int proc_fd_alloc_pipe(struct qk_pipe *pipe, u32 flags);
+
+/* Close file descriptor `fd` (0..PROC_MAX_FDS-1). Returns 0 or -QK_EBADF. */
 int proc_fd_close(int fd);
+
+/* dup2(): make `newfd` refer to the same description as `oldfd`, closing any
+ * previous `newfd`. Returns `newfd` or -errno. */
+int proc_dup2(int oldfd, int newfd);
 
 /* Current working directory of the calling process (NULL outside a process). */
 struct vfs_node *proc_cwd(void);
