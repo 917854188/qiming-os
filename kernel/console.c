@@ -67,6 +67,14 @@ void console_write(const char *s)
     irq_restore(flags);
 }
 
+void console_write_n(const char *s, size_t n)
+{
+    u64 flags = irq_save();
+    for (size_t i = 0; i < n; i++)
+        console_putc_unlocked(s[i]);
+    irq_restore(flags);
+}
+
 void console_clear(void)
 {
     u64 flags = irq_save();

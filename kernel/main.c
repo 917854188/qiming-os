@@ -17,6 +17,8 @@
 #include "input.h"
 #include "idt.h"
 #include "sched.h"
+#include "proc.h"
+#include "syscall.h"
 #include "shell.h"
 
 static void print_banner(void)
@@ -78,8 +80,11 @@ void kernel_main(boot_info_t *bi)
     kprintf("[ ok ] idt: %d gates; pic remapped to 0x20/0x28; pit at %d Hz; input ready\n",
             49, HZ);
 
-    /* 6. Scheduler and shell. */
+    /* 6. Scheduler, process table, system calls and shell. */
     sched_init();
+    proc_init();
+    syscall_init();
+    kprintf("[ ok ] syscall: user mode ready (ring 3 selectors 0x23/0x1B, SYSCALL/SYSRET)\\n");
     shell_init(bi);
 
     pic_unmask(2); /* cascade line for the slave PIC (kept enabled for completeness) */

@@ -150,7 +150,7 @@ void paging_unmap(u64 *pml4, u64 va)
     }
 }
 
-u64 paging_translate(u64 *pml4, u64 va)
+u64 paging_translate_ex(u64 *pml4, u64 va, u64 *flags_out)
 {
     u64 *tbl = pml4;
     for (int level = 3; level >= 1; level--) {
@@ -167,6 +167,8 @@ u64 paging_translate(u64 *pml4, u64 va)
                 base = entry & ADDR_MASK & ~((1ULL << 30) - 1);
                 mask = (1ULL << 30) - 1;
             }
+            if (flags_out)
+                *flags_out = entry & 0xFFF;
             return base | (va & mask);
         }
         tbl = pt_virt(entry & ADDR_MASK);
@@ -175,5 +177,64 @@ u64 paging_translate(u64 *pml4, u64 va)
     u64 entry = tbl[(va >> 12) & 0x1FF];
     if (!(entry & PTE_PRESENT))
         return 0;
+    if (flags_out)
+        *flags_out = entry & 0xFFF;
     return (entry & ADDR_MASK) | (va & 0xFFF);
+}
+
+u64 paging_translate(u64 *pml4, u64 va)
+{
+    return paging_translate_ex(pml4, va, NULL);
+}
+
+u64 *paging_new_user_space(u64 *phys_out)
+{
+    u64 pa = pmm_alloc_frame();
+    if (!pa)
+        return NULL;
+    u64 *pml4 = pt_virt(pa);
+    memset(pml4, 0, PAGE_SIZE);
+    /* Share the kernel half (PML4[256..511]) with the kernel's own PML4;
+     * the user half (PML4[0..255]) starts out completely empty. */
+    for (int i = 256; i < 512; i++)
+        pml4[i] = paging_kernel_pml4()[i];
+    if (phys_out)
+        *phys_out = pa;
+    return pml4;
+}
+
+/* level: 3 = PDPT (entry points to a PD or a 1 GiB page)
+ *        2 = PD   (entry points to a PT or a 2 MiB page)
+ *        1 = PT   (entry points to a 4 KiB data page) */
+static void free_user_table(u64 tbl_phys, int level)
+{
+    u64 *tbl = pt_virt(tbl_phys);
+    for (int i = 0; i < 512; i++) {
+        u64 e = tbl[i];
+        if (!(e & PTE_PRESENT))
+            continue;
+        if (level == 1) {
+            pmm_free_frame(e & ADDR_MASK);
+        } else if (e & PTE_PS) {
+            /* Large page: release all frames it covers. */
+            u64 pages = (level == 2) ? 512ULL : (512ULL * 512ULL);
+            pmm_free_frames(e & ADDR_MASK, pages);
+        } else {
+            free_user_table(e & ADDR_MASK, level - 1);
+        }
+    }
+    pmm_free_frame(tbl_phys);
+}
+
+void paging_destroy_user_space(u64 pml4_phys)
+{
+    u64 *pml4 = pt_virt(pml4_phys);
+    for (int i = 0; i < 256; i++) {
+        u64 e = pml4[i];
+        if (!(e & PTE_PRESENT))
+            continue;
+        free_user_table(e & ADDR_MASK, 3);
+        pml4[i] = 0;
+    }
+    pmm_free_frame(pml4_phys);
 }

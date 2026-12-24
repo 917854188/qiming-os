@@ -236,6 +236,32 @@ def main():
         out = s.command("threads")
         check("selftest: shell still alive after tests", "shell" in out and "running" in out, out)
 
+        # Ring-3 user mode: load the embedded init ELF, run it through SYSCALL.
+        out = s.command("runuser", timeout=15.0)
+        print("---- runuser output ----")
+        print(out)
+        print("------------------------")
+        check("runuser: init started in ring 3",
+              "runuser: started pid 1 (ring 3)" in out, out)
+        check("runuser: init syscall write works", "init: hello from ring 3" in out, out)
+        check("runuser: init getpid returns 1", "init: getpid -> 1" in out, out)
+        check("runuser: init nanosleep works", "init: nanosleep done" in out, out)
+        check("runuser: init exited with status 0",
+              "runuser: pid 1 exited with status 0" in out, out)
+        out = s.command("threads")
+        check("runuser: shell still alive after user process",
+              "shell" in out and "running" in out, out)
+
+        # Second run: process slot 0 and its page tables must be reusable.
+        out = s.command("runuser", timeout=15.0)
+        print("---- runuser output (second run) ----")
+        print(out)
+        print("-------------------------------------")
+        check("runuser: second process gets pid 2",
+              "runuser: started pid 2 (ring 3)" in out, out)
+        check("runuser: second init finished",
+              "runuser: pid 2 exited with status 0" in out, out)
+
         # Final test: deliberate panic prints a diagnostic and halts the CPU.
         start = s.cursor
         s.send("panic")

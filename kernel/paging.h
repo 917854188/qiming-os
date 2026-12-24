@@ -33,6 +33,20 @@ void paging_unmap(u64 *pml4, u64 va);
 /* Returns the physical address backing va, or 0 if unmapped. */
 u64 paging_translate(u64 *pml4, u64 va);
 
+/* Like paging_translate(), but also stores the low flags of the leaf entry
+ * (present/user/writable) in *flags_out when non-NULL. */
+u64 paging_translate_ex(u64 *pml4, u64 va, u64 *flags_out);
+
+/* Create an empty user address space (PML4 with the kernel half shared,
+ * user half empty). Returns the virtual address of the new PML4 and stores
+ * its physical address in *phys_out; NULL on allocation failure. */
+u64 *paging_new_user_space(u64 *phys_out);
+
+/* Tear down a user address space created by paging_new_user_space(): frees
+ * every user page, all page tables below PML4[0..255], and the PML4 itself.
+ * The shared kernel half (PML4[256..511]) is left untouched. */
+void paging_destroy_user_space(u64 pml4_phys);
+
 /* The kernel's own PML4 (virtual address of the page table). */
 u64 *paging_kernel_pml4(void);
 u64 paging_kernel_pml4_phys(void);

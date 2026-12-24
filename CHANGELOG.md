@@ -35,10 +35,23 @@ All notable user-visible changes are recorded here. The format follows
   guards and coalescing, paging map/translate/unmap/remap, high-physmap access
   above 1 GiB, scheduler sleep/wake with timer preemption, spinlock, `#BP`
   breakpoint return; 13 checks total.
+- User mode (M2 slice 1): GDT ring-3 selectors (`0x1B` data / `0x23` code)
+  and per-process kernel stack (`TSS.rsp0`); per-process page tables with
+  higher-half kernel isolation and teardown; static ELF64 loader
+  (`kernel/elf.c`); `SYSCALL` entry trampoline (`kernel/sysentry.asm`) with
+  `SYSCALL`/`SYSRET` MSRs; process table (`proc.c`, 4 slots) with
+  `proc_spawn_init`, `proc_wait` and `copy_from_user`/`copy_to_user`;
+  syscalls `write`, `exit`, `getpid`, `nanosleep`, `sched_yield` (others
+  return `-ENOSYS`); embedded ring-3 init program (`user/init.c`, built into
+  `build/user/init.elf` and embedded in the kernel image); shell command
+  `runuser` loads and runs it and reports its exit status.
+- UAPI header `include/uapi/qiming/syscall.h`: `QK_SYS_*` numbers (matching
+  the v1 draft in `docs/syscall-abi.md`), `QK_E*` errno values, `QK_O_*` open
+  flags, `struct qk_timespec`.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
-  `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap and the
-  extended selftest, defaults to `-m 2048M` (37 checks; `QEMU_MEM=1536M`
-  gives 36), and CI runs both sizes.
+  `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
+  selftest and two `runuser` round trips through ring 3, defaults to
+  `-m 2048M` (45 checks; `QEMU_MEM=1536M` gives 44), and CI runs both sizes.
 - Tooling: `tools/mkimage.py` disk image builder, `scripts/test.py` headless
   QEMU test suite, `scripts/screenshot.sh` headless VGA capture,
   `scripts/ppm2png.py`, `tools/setup-server.sh`, `tools/add-spdx.sh`.

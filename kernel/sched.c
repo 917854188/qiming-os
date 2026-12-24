@@ -5,15 +5,20 @@
 #include "io.h"
 #include "pmm.h"
 #include "pit.h"
+#include "cpu.h"
+#include "paging.h"
 
 /*
- * Preemptive round-robin scheduler for kernel threads.
+ * Preemptive round-robin scheduler for kernel threads and ring-3 threads.
  *
  * Every thread owns a kernel stack. Interrupts are taken on the currently
- * running thread's stack (all threads run at ring 0 in one address space),
- * and the interrupt exit path in interrupts.asm hands the saved trap frame
- * pointer to sched_on_irq_exit(), which may return a different thread's
- * frame. Context switching is therefore just "return another rsp".
+ * running thread's stack and the interrupt exit path in interrupts.asm hands
+ * the saved trap frame pointer to sched_on_irq_exit(), which may return a
+ * different thread's frame. Context switching is therefore just "return
+ * another rsp" plus, when threads of different address spaces are involved,
+ * switching CR3 and the TSS rsp0 (and hence the stack used by SYSCALL).
+ * Kernel threads run in the kernel address space (cr3 == 0); user threads
+ * carry their own PML4 physical address.
  */
 
 extern void thread_trampoline(void); /* interrupts.asm */
@@ -25,6 +30,19 @@ static int next_tid = 1;
 static volatile int need_resched;
 static volatile int sched_active;
 static u64 pending_free_phys;     /* stack of a thread that exited, freed later */
+static u64 active_cr3;            /* CR3 currently loaded (kernel PML4 phys at boot) */
+
+/* Make `slot` the thread whose address space and kernel stack are active. */
+static void activate_thread(int slot)
+{
+    if (threads[slot].kstack_top)
+        cpu_set_kernel_stack(threads[slot].kstack_top);
+    u64 want = threads[slot].cr3 ? threads[slot].cr3 : paging_kernel_pml4_phys();
+    if (want != active_cr3) {
+        active_cr3 = want;
+        write_cr3(want);
+    }
+}
 
 static int live_count(void)
 {
@@ -47,6 +65,8 @@ void sched_init(void)
     need_resched = 0;
     sched_active = 0;
     pending_free_phys = 0;
+    active_cr3 = paging_kernel_pml4_phys();
+    cpu_set_kernel_stack(0);
 }
 
 int sched_create(const char *name, void (*entry)(void))
@@ -85,9 +105,64 @@ int sched_create(const char *name, void (*entry)(void))
 
     threads[slot].rsp = (u64)tf;
     threads[slot].stack_phys = pa;
+    threads[slot].kstack_top = top;
+    threads[slot].cr3 = 0;
     threads[slot].ticks = 0;
     threads[slot].wake_tick = 0;
     threads[slot].id = next_tid++;
+    threads[slot].is_user = false;
+    threads[slot].state = THREAD_RUNNABLE;
+    strncpy(threads[slot].name, name, sizeof(threads[slot].name) - 1);
+    threads[slot].name[sizeof(threads[slot].name) - 1] = '\0';
+
+    int id = threads[slot].id;
+    irq_restore(flags);
+    return id;
+}
+
+int sched_create_user(const char *name, u64 entry, u64 user_rsp, u64 cr3)
+{
+    u64 flags = irq_save();
+
+    int slot = -1;
+    for (int i = 0; i < MAX_THREADS; i++) {
+        if (threads[i].state == THREAD_UNUSED || threads[i].state == THREAD_DEAD) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        irq_restore(flags);
+        return -1;
+    }
+
+    u64 pa = pmm_alloc_frames(THREAD_STACK_PAGES);
+    if (!pa) {
+        irq_restore(flags);
+        return -1;
+    }
+
+    u64 stack = (u64)phys_to_virt(pa);
+    memset((void *)stack, 0, THREAD_STACK_PAGES * PAGE_SIZE);
+    u64 top = ALIGN_DOWN(stack + THREAD_STACK_PAGES * PAGE_SIZE, 16);
+
+    /* First entry into ring 3 goes through iretq from the common exit path:
+     * rip/cs/rflags/rsp/ss are popped from this frame. */
+    trap_frame_t *tf = (trap_frame_t *)(top - sizeof(trap_frame_t));
+    tf->rip = entry;
+    tf->cs = GDT_USER_CODE;
+    tf->rflags = 0x202; /* IF = 1: interrupts enabled in user mode */
+    tf->rsp = user_rsp;
+    tf->ss = GDT_USER_DATA;
+
+    threads[slot].rsp = (u64)tf;
+    threads[slot].stack_phys = pa;
+    threads[slot].kstack_top = top;
+    threads[slot].cr3 = cr3;
+    threads[slot].ticks = 0;
+    threads[slot].wake_tick = 0;
+    threads[slot].id = next_tid++;
+    threads[slot].is_user = true;
     threads[slot].state = THREAD_RUNNABLE;
     strncpy(threads[slot].name, name, sizeof(threads[slot].name) - 1);
     threads[slot].name[sizeof(threads[slot].name) - 1] = '\0';
@@ -195,8 +270,10 @@ u64 sched_on_irq_exit(u64 rsp)
         }
         if (next >= 0) {
             threads[next].state = THREAD_RUNNING;
-            if (next != current)
+            if (next != current) {
+                activate_thread(next);
                 rsp = threads[next].rsp;
+            }
             current = next;
         } else {
             threads[current].state = THREAD_RUNNING;
@@ -223,6 +300,9 @@ u64 sched_exit_current(void)
         threads[me].state = THREAD_UNUSED;
         threads[me].rsp = 0;
         threads[me].stack_phys = 0;
+        threads[me].kstack_top = 0;
+        threads[me].cr3 = 0;
+        threads[me].is_user = false;
         threads[me].ticks = 0;
         threads[me].wake_tick = 0;
         threads[me].name[0] = '\0';
@@ -244,8 +324,14 @@ u64 sched_exit_current(void)
         next = 0; /* the idle thread never exits */
 
     threads[next].state = THREAD_RUNNING;
+    activate_thread(next);
     current = next;
     return threads[next].rsp;
+}
+
+int sched_current_slot(void)
+{
+    return current;
 }
 
 const char *sched_current_name(void)

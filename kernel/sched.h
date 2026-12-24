@@ -19,9 +19,12 @@ typedef enum {
 typedef struct thread {
     u64 rsp;          /* saved kernel stack pointer (points at a trap_frame_t) */
     u64 stack_phys;   /* physical base of the thread's stack */
+    u64 kstack_top;   /* top of the kernel stack used for ring 3 -> ring 0 */
+    u64 cr3;          /* user address space (PML4 phys); 0 = kernel space */
     u64 ticks;        /* timer ticks this thread has been running */
     u64 wake_tick;    /* pit tick at which a sleeping thread becomes runnable */
     int id;
+    bool is_user;
     thread_state_t state;
     char name[24];
 } thread_t;
@@ -32,6 +35,13 @@ void sched_init(void);
 /* Create a runnable kernel thread executing entry() on its own stack.
  * Returns the new thread id, or -1 if no slot/stack is available. */
 int sched_create(const char *name, void (*entry)(void));
+
+/* Create a runnable ring-3 thread that starts at `entry` with user stack
+ * pointer `user_rsp` in the address space whose PML4 physical address is
+ * `cr3` (see paging_new_user_space()). The thread gets its own kernel stack
+ * (for interrupts and syscalls) but no kernel identity otherwise.
+ * Returns the new thread id, or -1 on failure. */
+int sched_create_user(const char *name, u64 entry, u64 user_rsp, u64 cr3);
 
 /* Voluntary yield: reschedule immediately (int 0x30). */
 void sched_yield(void);
@@ -54,6 +64,8 @@ u64 sched_exit_current(void);
 
 const char *sched_current_name(void);
 int sched_current_id(void);
+/* Slot in the scheduler's thread table of the running thread, or -1. */
+int sched_current_slot(void);
 int sched_live_count(void);
 const thread_t *sched_threads(int *count);
 const char *sched_state_name(thread_state_t s);

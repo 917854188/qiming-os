@@ -9,15 +9,19 @@ kernel and its distributions follow.
 
 - License: **GPL-2.0-only** (see [LICENSE](LICENSE))
 - Target: x86-64 PC, BIOS boot, QEMU `qemu-system-x86_64`
-- Status: early boot + kernel services; M1 kernel-completeness work in progress
-  (v0.1 not released yet)
+- Status: early boot + kernel services; M2 user mode in progress — ring 3,
+  per-process address spaces, SYSCALL entry, static ELF64 loader and an
+  embedded init program work today (v0.1 not released yet)
 
 ## Repository layout
 
 ```
 boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
-            physical/virtual memory, heap, scheduler, self-tests
+            physical/virtual memory, heap, scheduler, processes, ELF64 loader,
+            SYSCALL entry, self-tests
+user/       freestanding ring-3 programs (init.c) and their linker script
+include/uapi/qiming/  public user/kernel ABI headers
 tools/      mkimage.py (disk image builder), setup-server.sh (dev box setup)
 scripts/    test.py (headless QEMU test suite), screenshot.sh (headless VGA
             capture), ppm2png.py (screenshot convert)
@@ -39,7 +43,7 @@ Documentation:
 
 - [docs/architecture.md](docs/architecture.md) — design overview
 - [docs/boot-protocol.md](docs/boot-protocol.md) — boot chain and `boot_info`
-- [docs/syscall-abi.md](docs/syscall-abi.md) — user/kernel ABI (planned v1)
+- [docs/syscall-abi.md](docs/syscall-abi.md) — user/kernel ABI (v1 draft, subset implemented)
 - [docs/open-source-model.md](docs/open-source-model.md) — releases, distributions,
   governance and how to fork
 - [docs/package-format.md](docs/package-format.md) — `.qpk` package format draft

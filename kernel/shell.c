@@ -11,6 +11,7 @@
 #include "pit.h"
 #include "input.h"
 #include "sched.h"
+#include "proc.h"
 #include "selftest.h"
 #include "panic.h"
 
@@ -53,7 +54,7 @@ static void cmd_help(void)
     kprintf("  dmesg      show the kernel console ring buffer\n");
     kprintf("  echo TEXT  print TEXT\n");
     kprintf("  clear      clear the screen\n");
-    kprintf("  selftest   run kernel self-tests\n");
+    kprintf("  runuser    load and run the embedded ring-3 init program\n  selftest   run kernel self-tests\n");
     kprintf("  fault      trigger a page fault (for testing exception reports)\n");
     kprintf("  reboot     reboot the machine\n");
     kprintf("  halt       stop the CPU\n");
@@ -66,7 +67,7 @@ static void cmd_about(void)
     kprintf("Kernel: Qiming Kernel, written from scratch in C and NASM.\n");
     kprintf("Boot: custom two-stage BIOS bootloader, no GRUB, no Multiboot.\n");
     kprintf("Features: 64-bit long mode, paging, PMM, kernel heap, IDT/PIC/PIT,\n");
-    kprintf("          PS/2 keyboard, serial console, preemptive scheduler, shell.\n");
+    kprintf("          PS/2 keyboard, serial console, preemptive scheduler, shell,\n          ring-3 user mode with ELF64 loader and SYSCALL interface.\n");
     kprintf("License: GPL-2.0-only (open source).\n");
 }
 
@@ -179,6 +180,22 @@ static void cmd_clear(void)
     console_clear();
 }
 
+static void cmd_runuser(void)
+{
+    int status = -1;
+    int pid = proc_spawn_init();
+    if (pid < 0) {
+        kprintf("runuser: failed to load the embedded init program\n");
+        return;
+    }
+    kprintf("runuser: started pid %d (ring 3)\n", pid);
+    if (proc_wait(pid, &status) != 0) {
+        kprintf("runuser: wait failed\n");
+        return;
+    }
+    kprintf("runuser: pid %d exited with status %d\n", pid, status);
+}
+
 static void cmd_reboot(void)
 {
     kprintf("rebooting...\n");
@@ -241,6 +258,8 @@ static void shell_exec(char *cmdline)
         kprintf("%s\n", *arg ? arg : "");
     } else if (strcmp(cmd, "clear") == 0) {
         cmd_clear();
+    } else if (strcmp(cmd, "runuser") == 0) {
+        cmd_runuser();
     } else if (strcmp(cmd, "selftest") == 0) {
         selftest_run();
     } else if (strcmp(cmd, "reboot") == 0) {

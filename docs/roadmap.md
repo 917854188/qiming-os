@@ -39,6 +39,13 @@ round-robin scheduler already meets the exit criteria.
 
 ## M2 — User mode and syscall ABI v1 (in progress)
 
+Status (2026-12-25): slice 1 lands ring 3 with per-process page tables, a
+SYSCALL entry trampoline, a static ELF64 loader and an embedded init program
+(`runuser` in the shell); `write`, `exit`, `getpid`, `nanosleep` and
+`sched_yield` work, and the headless suite covers the round trip (43 checks
+with `-m 2048M`). Not yet: `fork`/`execve`/`wait4`, `/sbin/init` from a
+filesystem, user-mode fault recovery, userland repo, pipes.
+
 - GDT with TSS, ring 3 code/data segments, syscall/sysret (or int 0x80 first),
   per-process address space (higher-half kernel, user range split), process
   structure, fork/exec/exit/wait, ELF64 static loader.

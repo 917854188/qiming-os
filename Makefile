@@ -13,12 +13,20 @@ CFLAGS  := -std=gnu11 -ffreestanding -fno-pie -fno-pic -mcmodel=kernel \
            -march=x86-64 -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mno-80387 \
            -mno-avx -mno-avx2 \
            -fno-stack-protector -fno-asynchronous-unwind-tables \
-           -Wall -Wextra -Wno-unused-parameter -O2 -Ikernel
+           -Wall -Wextra -Wno-unused-parameter -O2 -Ikernel -Iinclude/uapi
 LDFLAGS := -nostdlib -z max-page-size=0x1000 -T kernel/linker.ld
 ASMFLAGS := -f elf64
 
+# User programs (ring 3): freestanding, non-PIE, static ELF64.
+USER_CFLAGS := -std=gnu11 -ffreestanding -fno-pie -fno-pic -fno-builtin \
+               -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mno-80387 \
+               -march=x86-64 -mno-avx -mno-avx2 \
+               -fno-stack-protector -fno-asynchronous-unwind-tables \
+               -Wall -Wextra -O2 -Iinclude/uapi
+USER_LDFLAGS := -nostdlib -static -z max-page-size=0x1000 --build-id=none -T user/user.ld
+
 KERNEL_C   := $(wildcard kernel/*.c)
-KERNEL_ASM := kernel/entry.asm kernel/interrupts.asm
+KERNEL_ASM := kernel/entry.asm kernel/interrupts.asm kernel/sysentry.asm kernel/userprog.asm
 KERNEL_OBJS := $(patsubst kernel/%.c,$(BUILD)/obj/%.o,$(KERNEL_C)) \
                $(patsubst kernel/%.asm,$(BUILD)/obj/%.o,$(KERNEL_ASM))
 
@@ -47,6 +55,16 @@ $(BUILD)/obj/%.o: kernel/%.c
 $(BUILD)/obj/%.o: kernel/%.asm
 	@mkdir -p $(dir $@)
 	$(NASM) $(ASMFLAGS) $< -o $@
+
+# kernel/userprog.asm incbin's the linked init program.
+$(BUILD)/obj/userprog.o: $(BUILD)/user/init.elf
+
+$(BUILD)/user/init.o: user/init.c include/uapi/qiming/syscall.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(BUILD)/user/init.elf: $(BUILD)/user/init.o user/user.ld
+	$(LD) $(USER_LDFLAGS) -o $@ $<
 
 $(BUILD)/kernel.elf: $(KERNEL_OBJS) kernel/linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(KERNEL_OBJS)
