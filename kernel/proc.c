@@ -31,12 +31,15 @@ struct proc {
     volatile int exited;
     int exit_code;
     char name[24];
+    struct qk_file fds[PROC_MAX_FDS];
+    struct vfs_node *cwd;
 };
 
 static struct proc procs[MAX_PROCS];
 static int next_pid = 1;
 
 static struct proc *proc_current(void);
+static const char *path_basename(const char *path);
 
 void proc_init(void)
 {
@@ -106,10 +109,55 @@ static int space_write(u64 *pml4, u64 uva, const void *src, size_t n)
     return 0;
 }
 
-static int spawn_image(const u8 *image, u64 size, const char *name)
+/* Build the initial user stack for `newp`: argument strings are written at
+ * the top of the stack, then the frame [argc][argv[0..argc-1]][NULL][envp NULL]
+ * is placed below them and the final RSP is 16-byte aligned. */
+static int build_argv_stack(u64 *newp, const char *const *args, int argc, u64 *sp_out)
+{
+    if (argc < 0 || argc > EXEC_MAX_ARGS)
+        return -QK_E2BIG;
+    u64 stack_low = USER_STACK_TOP_ADDR - (u64)USER_STACK_PAGES * PAGE_SIZE;
+    u64 sp = USER_STACK_TOP_ADDR;
+    u64 arg_ptrs[EXEC_MAX_ARGS];
+    for (int i = argc - 1; i >= 0; i--) {
+        size_t len = strlen(args[i]) + 1;
+        if (sp - len < stack_low)
+            return -QK_E2BIG;
+        sp -= len;
+        int r = space_write(newp, sp, args[i], len);
+        if (r != 0)
+            return r;
+        arg_ptrs[i] = sp;
+    }
+
+    u64 words = (u64)argc + 3; /* argc, argv[0..argc-1], NULL, envp NULL */
+    if (sp - words * 8 < stack_low)
+        return -QK_E2BIG;
+    u64 sp_frame = (sp - words * 8) & ~0xFULL;
+
+    u64 scratch[EXEC_MAX_ARGS + 3];
+    int n = 0;
+    scratch[n++] = (u64)argc;
+    for (int i = 0; i < argc; i++)
+        scratch[n++] = arg_ptrs[i];
+    scratch[n++] = 0; /* argv terminator */
+    scratch[n++] = 0; /* envp terminator (empty environment) */
+    int r = space_write(newp, sp_frame, scratch, (size_t)n * sizeof(u64));
+    if (r != 0)
+        return r;
+    *sp_out = sp_frame;
+    return 0;
+}
+
+static int spawn_image_argv(const u8 *image, u64 size, const char *name,
+                            const char *const *argv, int argc)
 {
     u64 flags = irq_save();
 
+    if (argc > EXEC_MAX_ARGS) {
+        irq_restore(flags);
+        return -1;
+    }
     int idx = alloc_proc_slot();
     if (idx < 0) {
         irq_restore(flags);
@@ -136,10 +184,25 @@ static int spawn_image(const u8 *image, u64 size, const char *name)
         return -1;
     }
 
+    const char *args[EXEC_MAX_ARGS];
+    int nargs = argc;
+    if (nargs == 0) {
+        args[0] = name;
+        nargs = 1;
+    } else {
+        for (int i = 0; i < nargs; i++)
+            args[i] = argv[i];
+    }
+    u64 user_sp = 0;
+    int sr = build_argv_stack(pml4, args, nargs, &user_sp);
+    if (sr != 0) {
+        paging_destroy_user_space(pml4_phys);
+        irq_restore(flags);
+        return -1;
+    }
+
     int pid = next_pid++;
-    /* Initial user RSP is 8 mod 16, exactly as if a return address had been
-     * pushed by a `call`, which is what the SysV ABI expects at _start. */
-    int tid = sched_create_user(name, entry, USER_STACK_TOP_ADDR - 8, pml4_phys);
+    int tid = sched_create_user(name, entry, user_sp, pml4_phys);
     if (tid < 0) {
         paging_destroy_user_space(pml4_phys);
         irq_restore(flags);
@@ -155,6 +218,8 @@ static int spawn_image(const u8 *image, u64 size, const char *name)
     procs[idx].pml4 = pml4;
     procs[idx].exited = 0;
     procs[idx].exit_code = 0;
+    memset(procs[idx].fds, 0, sizeof(procs[idx].fds));
+    procs[idx].cwd = vfs_root();
     strncpy(procs[idx].name, name, sizeof(procs[idx].name) - 1);
     procs[idx].name[sizeof(procs[idx].name) - 1] = '\0';
 
@@ -162,26 +227,30 @@ static int spawn_image(const u8 *image, u64 size, const char *name)
     return pid;
 }
 
+static int spawn_image(const u8 *image, u64 size, const char *name)
+{
+    return spawn_image_argv(image, size, name, NULL, 0);
+}
+
 int proc_spawn_image(const u8 *image, u64 size)
 {
     return spawn_image(image, size, "init");
 }
 
-int proc_spawn_path(const char *path)
+int proc_spawn_path_argv(const char *path, const char *const *argv, int argc)
 {
     struct vfs_node *node = vfs_lookup(path);
     u64 size = 0;
     const u8 *image = vfs_file_data(node, &size);
     if (!image || size == 0)
         return -1;
-    const char *base = path;
-    for (const char *p = path; *p; p++) {
-        if (*p == '/')
-            base = p + 1;
-    }
-    if (!*base)
-        base = "init";
-    return spawn_image(image, size, base);
+    const char *base = path_basename(path);
+    return spawn_image_argv(image, size, base, argv, argc);
+}
+
+int proc_spawn_path(const char *path)
+{
+    return proc_spawn_path_argv(path, NULL, 0);
 }
 
 int proc_spawn_init(void)
@@ -259,6 +328,10 @@ int proc_fork(const trap_frame_t *tf)
     procs[idx].exit_code = 0;
     strncpy(procs[idx].name, parent->name, sizeof(procs[idx].name) - 1);
     procs[idx].name[sizeof(procs[idx].name) - 1] = '\0';
+    /* The child inherits the open file table and current directory; offsets
+     * are independent copies. */
+    memcpy(procs[idx].fds, parent->fds, sizeof(procs[idx].fds));
+    procs[idx].cwd = parent->cwd ? parent->cwd : vfs_root();
 
     irq_restore(flags);
     return pid;
@@ -280,7 +353,7 @@ int proc_execve(const char *path, u64 uargv, trap_frame_t *tf)
     if (!p)
         return -QK_EPERM;
 
-    struct vfs_node *node = vfs_lookup(path);
+    struct vfs_node *node = vfs_lookup_from(p->cwd, path);
     u64 size = 0;
     const u8 *image = vfs_file_data(node, &size);
     if (!image || size == 0)
@@ -331,43 +404,16 @@ int proc_execve(const char *path, u64 uargv, trap_frame_t *tf)
         return -QK_ENOMEM;
     }
 
-    /* Argument strings go near the top of the user stack; the initial frame
-     * ([argc][argv[0..argc-1]][NULL][envp NULL]) is placed below them and
-     * the final RSP is 16-byte aligned. */
-    u64 stack_low = USER_STACK_TOP_ADDR - (u64)USER_STACK_PAGES * PAGE_SIZE;
-    u64 sp = USER_STACK_TOP_ADDR;
-    u64 arg_ptrs[EXEC_MAX_ARGS];
-    for (int i = argc - 1; i >= 0; i--) {
-        size_t len = strlen(args[i]) + 1;
-        if (sp - len < stack_low) {
-            paging_destroy_user_space(new_phys);
-            return -QK_E2BIG;
-        }
-        sp -= len;
-        if (space_write(newp, sp, args[i], len) != 0) {
-            paging_destroy_user_space(new_phys);
-            return -QK_EFAULT;
-        }
-        arg_ptrs[i] = sp;
-    }
-
-    u64 words = (u64)argc + 3; /* argc, argv[0..argc-1], NULL, envp NULL */
-    if (sp - words * 8 < stack_low) {
-        paging_destroy_user_space(new_phys);
-        return -QK_E2BIG;
-    }
-    u64 sp_frame = (sp - words * 8) & ~0xFULL;
-
-    u64 scratch[EXEC_MAX_ARGS + 3];
-    int n = 0;
-    scratch[n++] = (u64)argc;
+    /* Argument strings and the initial stack frame ([argc][argv...][NULL]
+     * [envp NULL]) are laid out at the top of the new user stack. */
+    const char *argp[EXEC_MAX_ARGS];
     for (int i = 0; i < argc; i++)
-        scratch[n++] = arg_ptrs[i];
-    scratch[n++] = 0; /* argv terminator */
-    scratch[n++] = 0; /* envp terminator (empty environment) */
-    if (space_write(newp, sp_frame, scratch, (size_t)n * sizeof(u64)) != 0) {
+        argp[i] = args[i];
+    u64 sp_frame = 0;
+    int sr = build_argv_stack(newp, argp, argc, &sp_frame);
+    if (sr != 0) {
         paging_destroy_user_space(new_phys);
-        return -QK_EFAULT;
+        return sr;
     }
 
     /* Commit the switch. First install the new page table, then release the
@@ -435,6 +481,8 @@ int proc_wait4(int pid, int *raw_status)
                 procs[i].pml4_phys = 0;
                 procs[i].pml4 = NULL;
                 procs[i].parent_pid = 0;
+                memset(procs[i].fds, 0, sizeof(procs[i].fds));
+                procs[i].cwd = NULL;
                 if (raw_status)
                     *raw_status = code;
                 paging_destroy_user_space(pml4_phys);
@@ -504,6 +552,8 @@ int proc_wait(int pid, int *status)
             p->used = 0;
             p->pml4_phys = 0;
             p->pml4 = NULL;
+            memset(p->fds, 0, sizeof(p->fds));
+            p->cwd = NULL;
             if (status)
                 *status = code;
             paging_destroy_user_space(pml4_phys);
@@ -562,4 +612,53 @@ int copy_to_user(u64 uva, const void *src, size_t n)
         n -= chunk;
     }
     return 0;
+}
+
+/* ---- per-process file table and current directory --------------------- */
+
+struct qk_file *proc_fd_get(int fd)
+{
+    struct proc *p = proc_current();
+    if (!p || fd < 3 || fd >= PROC_MAX_FDS)
+        return NULL;
+    return p->fds[fd].used ? &p->fds[fd] : NULL;
+}
+
+int proc_fd_alloc(struct vfs_node *node, u32 flags)
+{
+    struct proc *p = proc_current();
+    if (!p)
+        return -QK_EPERM;
+    for (int fd = 3; fd < PROC_MAX_FDS; fd++) {
+        if (!p->fds[fd].used) {
+            p->fds[fd].node = node;
+            p->fds[fd].offset = 0;
+            p->fds[fd].flags = flags;
+            p->fds[fd].used = 1;
+            return fd;
+        }
+    }
+    return -QK_EMFILE;
+}
+
+int proc_fd_close(int fd)
+{
+    struct proc *p = proc_current();
+    if (!p || fd < 3 || fd >= PROC_MAX_FDS || !p->fds[fd].used)
+        return -QK_EBADF;
+    memset(&p->fds[fd], 0, sizeof(p->fds[fd]));
+    return 0;
+}
+
+struct vfs_node *proc_cwd(void)
+{
+    struct proc *p = proc_current();
+    return p ? p->cwd : NULL;
+}
+
+void proc_set_cwd(struct vfs_node *node)
+{
+    struct proc *p = proc_current();
+    if (p)
+        p->cwd = node;
 }

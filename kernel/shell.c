@@ -60,7 +60,10 @@ static void cmd_help(void)
     kprintf("  cat PATH   print a ramfs file\n");
     kprintf("  lsblk      list block devices\n");
     kprintf("  blkread DEV LBA [COUNT]  hex-dump sectors of a block device\n");
-    kprintf("  runuser    run /sbin/init from the ramfs in ring 3\n  runfault   run a ring-3 program that faults; only that process dies\n  selftest   run kernel self-tests\n");
+    kprintf("  run PATH [ARGS...]  run a program from the ramfs in ring 3\n");
+    kprintf("  runuser    run /sbin/init from the ramfs in ring 3\n");
+    kprintf("  runfault   run a ring-3 program that faults; only that process dies\n");
+    kprintf("  selftest   run kernel self-tests\n");
     kprintf("  fault      trigger a page fault (for testing exception reports)\n");
     kprintf("  reboot     reboot the machine\n");
     kprintf("  halt       stop the CPU\n");
@@ -73,7 +76,7 @@ static void cmd_about(void)
     kprintf("Kernel: Qiming Kernel, written from scratch in C and NASM.\n");
     kprintf("Boot: custom two-stage BIOS bootloader, no GRUB, no Multiboot.\n");
     kprintf("Features: 64-bit long mode, paging, PMM, kernel heap, IDT/PIC/PIT,\n");
-    kprintf("          PS/2 keyboard, serial console, preemptive scheduler, shell,\n          ramfs/VFS with embedded initrd, block layer (ramdisk, ATA PIO),\n          ring-3 user mode with ELF64 loader and SYSCALL interface.\n");
+    kprintf("          PS/2 keyboard, serial console, preemptive scheduler, shell,\n          ramfs/VFS with embedded initrd, block layer (ramdisk, ATA PIO),\n          ring-3 user mode with ELF64 loader, SYSCALL interface and\n          file/process syscalls (open/read/write/getdents64/fork/execve/wait4).\n");
     kprintf("License: GPL-2.0-only (open source).\n");
 }
 
@@ -309,6 +312,66 @@ static void cmd_blkread(char *arg)
     }
 }
 
+/* Run a program stored in the ramfs: `run PATH [ARGS...]`. A bare name is
+ * looked up in /bin. Double quotes group words that contain spaces. */
+static void cmd_run(char *arg)
+{
+    char store[LINE_MAX];
+    char *argv[16];
+    int argc = 0;
+    size_t si = 0;
+    char *p = arg;
+
+    while (*p) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (!*p)
+            break;
+        if (argc >= 16) {
+            kprintf("run: too many arguments\n");
+            return;
+        }
+        argv[argc++] = &store[si];
+        bool quote = false;
+        while (*p && (quote || (*p != ' ' && *p != '\t'))) {
+            if (*p == '"') {
+                quote = !quote;
+                p++;
+                continue;
+            }
+            if (si + 1 >= sizeof(store)) {
+                kprintf("run: command line too long\n");
+                return;
+            }
+            store[si++] = *p++;
+        }
+        store[si++] = '\0';
+    }
+    if (argc == 0) {
+        kprintf("usage: run PATH [ARGS...]\n");
+        return;
+    }
+
+    char path[VFS_PATH_MAX];
+    if (argv[0][0] == '/')
+        ksnprintf(path, sizeof(path), "%s", argv[0]);
+    else
+        ksnprintf(path, sizeof(path), "/bin/%s", argv[0]);
+
+    int status = -1;
+    int pid = proc_spawn_path_argv(path, (const char *const *)argv, argc);
+    if (pid < 0) {
+        kprintf("run: cannot start %s\n", path);
+        return;
+    }
+    kprintf("run: started pid %d (ring 3)\n", pid);
+    if (proc_wait(pid, &status) != 0) {
+        kprintf("run: wait failed\n");
+        return;
+    }
+    kprintf("run: pid %d exited with status %d\n", pid, status);
+}
+
 static void cmd_runuser(void)
 {
     int status = -1;
@@ -411,6 +474,8 @@ static void shell_exec(char *cmdline)
         cmd_lsblk();
     } else if (strcmp(cmd, "blkread") == 0) {
         cmd_blkread(arg);
+    } else if (strcmp(cmd, "run") == 0) {
+        cmd_run(arg);
     } else if (strcmp(cmd, "runuser") == 0) {
         cmd_runuser();
     } else if (strcmp(cmd, "runfault") == 0) {

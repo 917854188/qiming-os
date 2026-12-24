@@ -39,6 +39,10 @@ bool vfs_init(void);
  * against the root. "." and ".." components are supported. */
 struct vfs_node *vfs_lookup(const char *path);
 
+/* Resolve `path` against directory `base` (or the root when `base` is NULL
+ * or `path` is absolute). Used for per-process current directories. */
+struct vfs_node *vfs_lookup_from(struct vfs_node *base, const char *path);
+
 /* Return the data pointer and size of a regular file (not copied). */
 const u8 *vfs_file_data(struct vfs_node *node, u64 *size);
 
@@ -46,6 +50,16 @@ const u8 *vfs_file_data(struct vfs_node *node, u64 *size);
  * Parent directories must already exist. With truncate=true an existing
  * file is emptied. Returns NULL on failure (bad path, directory, no space). */
 struct vfs_node *vfs_create_file(const char *path, bool truncate);
+
+/* Like vfs_create_file(), resolving a relative path against `base`. */
+struct vfs_node *vfs_create_file_from(struct vfs_node *base, const char *path,
+                                      bool truncate);
+
+/* Return the `index`-th child of directory `dir` (0-based), or NULL. */
+struct vfs_node *vfs_dir_entry(struct vfs_node *dir, u32 index);
+
+/* The ramfs root directory. */
+struct vfs_node *vfs_root(void);
 
 /* Read/write at byte offset. Return bytes transferred, or -1 on error. */
 i64 vfs_read(struct vfs_node *node, u64 offset, void *buf, u64 len);

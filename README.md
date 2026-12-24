@@ -13,8 +13,13 @@ kernel and its distributions follow.
   per-process address spaces, SYSCALL entry, static ELF64 loader, user-mode
   fault isolation, `fork`/`execve`/`wait4` (the kernel boots `/sbin/init`
   from the ramfs as pid 1 and waits for it), a ramfs/VFS mounted from an
-  embedded initrd (`/sbin/init`, `/bin/hello`, `/etc/motd`) and a first block
-  layer (ramdisk `ram0`, ATA PIO `ata0`) work today (v0.1 not released yet)
+  embedded initrd reachable from user space through the file syscalls
+  (`read`, `write`, `open`, `close`, `stat`, `fstat`, `lseek`, `openat`,
+  `getcwd`, `chdir`, `getdents64`), a first block layer (ramdisk `ram0`,
+  ATA PIO `ata0`) and userland programs from the separate
+  [qiming-userland](https://github.com/917854188/qiming-userland) repository
+  (`sh`, `echo`, `cat`, `ls`, packed into the initrd as `/bin/*`) work today
+  (v0.1 not released yet)
 
 ## Repository layout
 
@@ -49,13 +54,26 @@ Documentation:
 
 - [docs/architecture.md](docs/architecture.md) — design overview
 - [docs/boot-protocol.md](docs/boot-protocol.md) — boot chain and `boot_info`
-- [docs/syscall-abi.md](docs/syscall-abi.md) — user/kernel ABI (v1 draft, process syscalls implemented)
+- [docs/syscall-abi.md](docs/syscall-abi.md) — user/kernel ABI (v1 draft, process and file syscalls implemented)
 - [docs/open-source-model.md](docs/open-source-model.md) — releases, distributions,
   governance and how to fork
 - [docs/package-format.md](docs/package-format.md) — `.qpk` package format draft
 - [docs/roadmap.md](docs/roadmap.md) — milestones M0–M5 and release criteria
 - [docs/testing.md](docs/testing.md) — QEMU test suite and boot debugging
 - [CHANGELOG.md](CHANGELOG.md) — user-visible changes
+
+## User space
+
+The System V ABI used by the kernel is specified in
+[docs/syscall-abi.md](docs/syscall-abi.md); the shared headers live under
+[include/uapi/qiming/](include/uapi/qiming/). The userland utilities —
+`sh`, `echo`, `cat`, `ls` on a small freestanding C library — are developed in
+the separate repository
+[qiming-userland](https://github.com/917854188/qiming-userland). Clone it
+next to the kernel tree (`../qiming-userland`, or point `USERLAND_DIR` at it)
+and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat` and `/bin/ls` into the
+initrd; the shell command `run /bin/sh` then starts the ring-3 shell. The
+kernel still runs its own serial shell for debugging and tests.
 
 ## Contributing
 

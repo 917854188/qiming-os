@@ -40,6 +40,7 @@
 #define QK_SYS_openat      26
 #define QK_SYS_fchdir      27
 #define QK_SYS_waitpid     28
+#define QK_SYS_getdents64  29
 
 /* Error numbers.  System calls return -errno in RAX when they fail. */
 #define QK_EPERM            1
@@ -64,21 +65,59 @@
 #define QK_ENOSPC          28
 #define QK_ESPIPE          29
 #define QK_EROFS           30
+#define QK_ERANGE          34
 #define QK_ENAMETOOLONG    36
 #define QK_ENOSYS          38
 #define QK_ENOTEMPTY       39
 
-/* Open flags (planned). */
+/* Open flags.  The two low bits select the access mode (O_RDONLY is 0). */
 #define QK_O_RDONLY         0
 #define QK_O_WRONLY         1
 #define QK_O_RDWR           2
+#define QK_O_ACCMODE        3
 #define QK_O_CREAT       0100
 #define QK_O_TRUNC      01000
 #define QK_O_APPEND     02000
 
+/* openat() dirfd meaning "the process's current working directory". */
+#define QK_AT_FDCWD (-100)
+
+/* lseek() whence values. */
+#define QK_SEEK_SET 0
+#define QK_SEEK_CUR 1
+#define QK_SEEK_END 2
+
+/* d_type values in struct qk_dirent64. */
+#define QK_DT_UNKNOWN 0
+#define QK_DT_DIR     4
+#define QK_DT_REG     8
+
+/* File type bits of st_mode. */
+#define QK_S_IFDIR 0040000
+#define QK_S_IFREG 0100000
+#define QK_S_IFCHR 0020000
+
 struct qk_timespec {
     long tv_sec;
     long tv_nsec;
+};
+
+/* Entry returned by getdents64(). d_name is a NUL-terminated variable-length
+ * string that follows the fixed 19-byte header; d_reclen is the total record
+ * length rounded up to 8 bytes. Records are packed back to back. */
+struct qk_dirent64 {
+    unsigned long long d_ino;
+    long long d_off;
+    unsigned short d_reclen;
+    unsigned char d_type;
+    char d_name[];
+};
+
+/* stat()/fstat() result. */
+struct qk_stat {
+    unsigned long long st_size;
+    unsigned int st_mode;
+    unsigned int st_pad;
 };
 
 #endif /* QIMING_UAPI_SYSCALL_H */

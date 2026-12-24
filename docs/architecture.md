@@ -62,22 +62,23 @@ command ends with status 139 = SIGSEGV; the shell keeps running).
 | Virtual memory | `paging.c` | walks the boot page tables; dynamic high physmap extension; map/unmap/inspect, 4 KiB pages in the low arena |
 | Heap | `kheap.c` | free-list allocator on top of PMM, magic/range/overflow checks, `kheap_validate()`, `kheap_largest_free()` |
 | Scheduler | `sched.c` | round-robin preemption and timer sleep/wake (`sched_sleep_ms`); threads may be kernel threads or user processes (`sched_create_user`, `sched_clone_user`) and carry their own page table (`sched_set_user_cr3`); `MAX_THREADS = 16`; `spinlock.h` atomics; `threads`, `demo`, `sleep` commands |
-| Processes / ELF | `proc.c`, `elf.c` | process table (16 named slots, parent pid), `proc_fork`, `proc_execve` (path + `argv` from user space), `proc_wait4`, `proc_spawn_path` (ELF from the ramfs), `proc_spawn_init` (boot `/sbin/init` as pid 1), `proc_spawn_fault`, `proc_wait`, `proc_exit_current`, per-process page tables with `copy_from_user`/`copy_to_user`, static ELF64 loader, embedded `/sbin/init` (`user/init.c`), `/bin/hello` (`user/hello.c`) and crash demo (`user/fault.c`), all embedded by `kernel/userprog.asm` |
-| VFS / ramfs | `vfs.c`, `vfs.h`, `tools/mkinitrd.py` | VFS front-end + RAM filesystem mounted at `/` from an embedded initrd (`initrd_start`..`initrd_end`). Archive format **QIR1**: `"QIR1"`, `u32 version=1`, `u32 entry_count`, then entries of `u32 name_len`, `u32 data_len`, name (path without leading `/`), data; directories are implicit in names. Supports lookup, create file/dir, read, write (offset/extend), readdir; limits: 64 files, 64 KiB per file. `make` packs `build/initrd/root` into `build/initrd.img` (currently `/sbin/init`, `/bin/hello`, `/etc/motd`) |
+| Processes / ELF | `proc.c`, `elf.c` | process table (16 named slots, parent pid), `proc_fork`, `proc_execve` (path + `argv` from user space), `proc_wait4`, `proc_spawn_path`/`proc_spawn_path_argv` (ELF from the ramfs, optional `argv`), `proc_spawn_init` (boot `/sbin/init` as pid 1), `proc_spawn_fault`, `proc_wait`, `proc_exit_current`, per-process page tables with `copy_from_user`/`copy_to_user`, per-process file descriptor table (16 fds, `struct qk_file` with node/flags/offset, `proc_fd_*`) and current directory (`proc_cwd`/`proc_set_cwd`, inherited by `fork`), static ELF64 loader, embedded `/sbin/init` (`user/init.c`), `/bin/hello` (`user/hello.c`) and crash demo (`user/fault.c`), all embedded by `kernel/userprog.asm` |
+| VFS / ramfs | `vfs.c`, `vfs.h`, `tools/mkinitrd.py` | VFS front-end + RAM filesystem mounted at `/` from an embedded initrd (`initrd_start`..`initrd_end`). Archive format **QIR1**: `"QIR1"`, `u32 version=1`, `u32 entry_count`, then entries of `u32 name_len`, `u32 data_len`, name (path without leading `/`), data; directories are implicit in names. Supports lookup (`vfs_lookup`, `vfs_lookup_from`), create file, read, write (offset/extend), directory enumeration (`vfs_dir_entry`, `vfs_readdir`); limits: 64 files, 64 KiB per file. `make` packs `build/initrd/root` into `build/initrd.img`; the embedded programs give `/sbin/init`, `/bin/hello`, `/etc/motd`, and a sibling checkout of `qiming-userland` (`USERLAND_DIR`, default `../qiming-userland`) adds `/bin/sh`, `/bin/echo`, `/bin/cat` and `/bin/ls` (7 files total) |
 | Block layer | `blk.c`, `blk.h`, `ata.c` | device registry (`blk_register`/`blk_get`/`blk_find`/`blk_device_count`), `blk_read`/`blk_write` with sector bounds checks; 64 KiB `ram0` ramdisk (128 sectors) for tests, and a primary-master ATA PIO driver `ata0` (LBA28, 512-byte sectors, polling after each command) reading the boot image's LBA 64 `QMKB` header in selftest and `blkread` |
-| Syscalls / user mode | `syscall.c`, `sysentry.asm` | `syscall`/`sysret` MSRs, entry trampoline saving the trap frame on the process kernel stack and returning with `iretq`; implemented: `write`, `exit`, `getpid`, `nanosleep`, `sched_yield`, `fork`, `execve`, `wait4`; others return `-ENOSYS` |
-| Shell / self-test | `main.c`, `selftest.c` | serial command shell (`about`, `help`, `dmesg`, `ls`, `cat`, `lsblk`, `blkread`, `mem`, `e820`, `uptime`, `sleep`, `echo`, `threads`, `demo`, `selftest`, `runuser`, `runfault`, `fault`, `panic`); the kernel starts `/sbin/init` as pid 1 and waits for it (`proc_wait`) before the shell starts; `selftest` runs 16 in-kernel checks at 2 GiB |
+| Syscalls / user mode | `syscall.c`, `sysentry.asm` | `syscall`/`sysret` MSRs, entry trampoline saving the trap frame on the process kernel stack and returning with `iretq`; implemented: `read`, `write`, `open`, `close`, `stat`, `fstat`, `lseek`, `openat`, `getcwd`, `chdir`, `getdents64`, `exit`, `getpid`, `nanosleep`, `sched_yield`, `fork`, `execve`, `wait4`; others return `-ENOSYS` |
+| Shell / self-test | `main.c`, `selftest.c` | serial command shell (`about`, `help`, `dmesg`, `ls`, `cat`, `lsblk`, `blkread`, `mem`, `e820`, `uptime`, `sleep`, `echo`, `threads`, `demo`, `selftest`, `run`, `runuser`, `runfault`, `fault`, `panic`); `run PATH [ARGS...]` starts an ELF from the ramfs with an `argv` and waits for it; the kernel starts `/sbin/init` as pid 1 and waits for it (`proc_wait`) before the shell starts; `selftest` runs 16 in-kernel checks at 2 GiB |
 | Panic | `panic.c` | prints message (or full exception frame) and halts |
 
 ## Planned work (not in tree yet)
 
-- The rest of the ABI table beyond the current subset: file syscalls over the
-  ramfs (`open`/`read`/`close`/`stat`/`lseek`/`mkdir`/`unlink`), `brk`/`mmap`,
-  pipes, signals, `getcwd`/`chdir`; dynamic linking.
+- The rest of the ABI table beyond the current subset: `mkdir`/`unlink`,
+  `fchdir`/`waitpid`, `brk`/`mmap`/`munmap`, `pipe`, `dup2`, `kill`/signals,
+  `gettimeofday`, `ioctl`; dynamic linking.
 - Filesystems beyond the in-memory ramfs: a writable persistent FS (QFS/FAT32),
   AHCI, `/dev` nodes as files (ttyS0, kbd0, null, ...).
-- A standalone userland repository (`qiming-userland`: `sh`, `echo`, `cat`,
-  `ls`) built against `include/uapi/`.
+- More userland in `qiming-userland`: the shell running as pid 1 in ring 3
+  instead of the kernel shell, utilities over the file syscalls (`mkdir`,
+  `rm`, `cp`, `mv`), an editor and a package tool.
 - Kernel modules, Kconfig-style configuration, SMP, networking.
 
 ## Build
@@ -85,8 +86,10 @@ command ends with status 139 = SIGSEGV; the shell keeps running).
 `Makefile` builds `build/kernel.elf` / `kernel.bin` with freestanding C11 flags
 (`-mcmodel=kernel -mno-red-zone -mno-sse -mno-80387`, no stack protector),
 links at `0xFFFFFFFF80100000` (`kernel/linker.ld`), and `tools/mkimage.py`
-assembles the disk image. It also builds the ring-3 programs (`build/user/init.elf`,
-`build/user/hello.elf`, `build/user/fault.elf`), packs the ramfs image with
-`tools/mkinitrd.py` and embeds the ELFs and the initrd in the kernel via
-`kernel/userprog.asm` (`initrd_start`/`initrd_end`).
+assembles the disk image. It also builds the embedded ring-3 programs
+(`build/user/init.elf`, `build/user/hello.elf`, `build/user/fault.elf`),
+builds the sibling `qiming-userland` checkout when present (`$(USERLAND_DIR)`,
+default `../qiming-userland`; `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`),
+packs the ramfs image with `tools/mkinitrd.py` and embeds the ELFs and the
+initrd in the kernel via `kernel/userprog.asm` (`initrd_start`/`initrd_end`).
 `scripts/test.py` boots the image headless in QEMU and drives the serial shell.

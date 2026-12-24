@@ -150,7 +150,9 @@ def main():
         check("physical memory manager initialised", "[ ok ] pmm" in boot)
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
-              "[ ok ] vfs: ramfs mounted at / (3 files" in boot, boot)
+              "[ ok ] vfs: ramfs mounted at / (" in boot
+              and ("(7 files" in boot or "(3 files" in boot), boot)
+        has_userland = "(7 files" in boot
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
               and "ata0 (" in boot, boot)
@@ -335,6 +337,113 @@ def main():
         check("runfault: shell still usable afterwards", "alive-after-fault" in out, out)
         out = s.command("threads")
         check("runfault: faulting thread reaped", "fault" not in out, out)
+
+        # Userland programs from the separate qiming-userland repository,
+        # shipped in the initrd when the kernel is built with USERLAND_DIR.
+        # Pid accounting: runfault was pid 10, so the kernel shell's `run`
+        # starts at pid 11; every external command a program forks takes the
+        # next pid.
+        if has_userland:
+            out = s.command("run /bin/echo hello from userland", timeout=15.0)
+            check("run: /bin/echo prints its arguments",
+                  "hello from userland" in out
+                  and "run: pid 11 exited with status 0" in out, out)
+
+            out = s.command("run /bin/cat /etc/motd", timeout=15.0)
+            check("run: /bin/cat reads /etc/motd through open/read/close",
+                  "hello from the ramfs" in out
+                  and "run: pid 12 exited with status 0" in out, out)
+
+            out = s.command("run /bin/ls /bin", timeout=15.0)
+            check("run: /bin/ls lists /bin with getdents64/stat",
+                  all(name in out for name in ("sh", "echo", "cat", "ls", "hello"))
+                  and "run: pid 13 exited with status 0" in out, out)
+
+            out = s.command("run /bin/ls -l /etc", timeout=15.0)
+            check("run: /bin/ls -l shows the stat size of motd",
+                  "motd" in out and "39" in out
+                  and "run: pid 14 exited with status 0" in out, out)
+
+            out = s.command('run /bin/sh -c "echo sh-works; ls /bin"', timeout=15.0)
+            print("---- sh -c output ----")
+            print(out)
+            print("----------------------")
+            check("run: /bin/sh -c runs builtins and a forked command",
+                  "sh-works" in out and "echo" in out and "cat" in out
+                  and "run: pid 15 exited with status 0" in out, out)
+
+            out = s.command('run /bin/sh -c "exit 7"', timeout=15.0)
+            check("run: sh -c exit code propagates to wait4",
+                  "run: pid 17 exited with status 7" in out, out)
+
+            out = s.command('run /bin/sh -c "nosuchcmd"', timeout=15.0)
+            check("run: sh reports a missing command and exits 127",
+                  "sh: nosuchcmd: not found" in out
+                  and "run: pid 18 exited with status 127" in out, out)
+
+            out = s.command('run /bin/sh -c "cat /nope"', timeout=15.0)
+            check("run: cat error propagates as exit status 1",
+                  "cat: /nope: no such file or directory" in out
+                  and "run: pid 20 exited with status 1" in out, out)
+
+            out = s.command('run /bin/sh -c "cd /etc; pwd; ls"', timeout=15.0)
+            check("run: sh cd builtin and pwd work; ls inherits the cwd",
+                  "/etc" in out and "motd" in out
+                  and "run: pid 22 exited with status 0" in out, out)
+
+            out = s.command("run /nonexistent", timeout=10.0)
+            check("run: missing program is reported without spawning",
+                  "run: cannot start /nonexistent" in out, out)
+
+            # Interactive session: `run /bin/sh`, drive the user shell over
+            # the serial console, then leave with a non-zero exit status.
+            inter_start = s.cursor
+            s.send("run /bin/sh")
+            s.wait_for("run: started pid 24 (ring 3)", 15.0, start=inter_start)
+            prompt_pos = s.wait_for("$ ", 15.0, start=inter_start)
+            seg = s.snapshot()[inter_start:prompt_pos].decode(errors="replace")
+            check("sh: /bin/sh starts interactively and prints a prompt",
+                  "run: started pid 24 (ring 3)" in seg, seg)
+            s.cursor = prompt_pos + 2
+
+            def sh_cmd(cmd, timeout=10.0):
+                start = s.cursor
+                s.send(cmd)
+                end = s.wait_for("$ ", timeout, start=start)
+                s.cursor = end + 2
+                return s.snapshot()[start:end].decode(errors="replace")
+
+            seg = sh_cmd("echo hello-from-sh")
+            check("sh: interactive echo prints the output",
+                  seg.count("hello-from-sh") >= 2, seg)
+            sh_cmd("cd /etc")
+            seg = sh_cmd("pwd")
+            check("sh: interactive cd builtin changes the cwd and pwd shows it",
+                  "\r\n/etc\r\n" in seg, seg)
+            seg = sh_cmd("ls")
+            check("sh: external ls inherits the interactive cwd",
+                  "motd" in seg and "run: started" not in seg, seg)
+            seg = sh_cmd("cat /nope")
+            check("sh: interactive cat reports a missing file",
+                  "cat: /nope: no such file or directory" in seg, seg)
+            seg = sh_cmd("nosuchcmd2")
+            check("sh: interactive unknown command reports not found",
+                  "sh: nosuchcmd2: not found" in seg, seg)
+
+            exit_start = s.cursor
+            s.send("exit 5")
+            end = s.wait_prompt(10.0)
+            seg = s.snapshot()[exit_start:end].decode(errors="replace")
+            check("sh: exit builtin returns 5 to the qiming shell",
+                  "run: pid 24 exited with status 5" in seg, seg)
+            s.cursor = end + len(PROMPT.encode())
+
+            out = s.command("run echo bare-name-ok", timeout=15.0)
+            check("run: bare program names resolve in /bin",
+                  out.count("bare-name-ok") >= 2
+                  and "run: pid 28 exited with status 0" in out, out)
+        else:
+            print("---- qiming-userland programs not in the initrd; skipping ----")
 
         # Final test: deliberate panic prints a diagnostic and halts the CPU.
         start = s.cursor

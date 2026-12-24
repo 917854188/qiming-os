@@ -77,18 +77,41 @@ All notable user-visible changes are recorded here. The format follows
 - UAPI header `include/uapi/qiming/syscall.h`: `QK_SYS_*` numbers (matching
   the v1 draft in `docs/syscall-abi.md`), `QK_E*` errno values, `QK_O_*` open
   flags, `struct qk_timespec`.
+- File syscalls (M2 slice 1.4): the ramfs is now reachable from ring 3 —
+  `read`, `write` (fd 1/2 console or a file), `open`, `close`, `stat`,
+  `fstat`, `lseek`, `openat` (`AT_FDCWD` or a directory fd), `getcwd`,
+  `chdir` and `getdents64`; per-process file descriptor tables (16 slots,
+  open file descriptions with node, flags and offset, inherited by `fork`)
+  and current directories; `struct qk_stat` and `struct qk_dirent64` in the
+  UAPI header (plus `QK_ERANGE`, `QK_AT_FDCWD`, `QK_SEEK_*`, `QK_DT_*`,
+  `QK_S_IF*`). New shell command `run PATH [ARGS...]` loads an ELF from the
+  ramfs with an `argv` and waits for it (`proc_spawn_path_argv`).
+- Separate user-space repository
+  [qiming-userland](https://github.com/917854188/qiming-userland): `sh`
+  (interactive `$ ` prompt and `-c`, builtins `exit`/`cd`/`pwd`/`echo`/`help`,
+  `;` sequences, quoting, forking external commands and reporting exit codes
+  and signals), `echo`, `cat` and `ls` (`-a`, `-l`, multi-path) on a tiny
+  freestanding C library (`syscall` wrappers, `memcpy`/`str*`, `qk_printf`).
+  The kernel `Makefile` builds a sibling checkout (`USERLAND_DIR`, default
+  `../qiming-userland`) and packs `/bin/sh`, `/bin/echo`, `/bin/cat` and
+  `/bin/ls` into the initrd (7 files); CI checks the repository out and builds
+  with it. Tested through the `run` command, including a scripted interactive
+  `run /bin/sh` session.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, eight boot-time checks for `/sbin/init` (started as pid 1,
   `fork`, `execve` of `/bin/hello`, `wait4` statuses 10752 and 0, exit 0),
   two `runuser` round trips through ring 3 (children reaped with `wait4`),
   the ramfs (`ls /`, `cat /etc/motd`), the block layer (`lsblk`,
-  `blkread ata0 64 1`) and the fault-isolation demo (`runfault` -> status
-  139, shell alive), defaults to `-m 2048M` (71 checks; `QEMU_MEM=1536M`
-  gives 70, `QEMU_MEM=1024M` gives 69), and CI runs the 2048M and 1536M
+  `blkread ata0 64 1`), the fault-isolation demo (`runfault` -> status
+  139, shell alive) and — when the userland is packed — the `run`/`sh`
+  scenarios described above; defaults to `-m 2048M` (89 checks; `QEMU_MEM=1536M`
+  gives 88, `QEMU_MEM=1024M` gives 87), and CI runs the 2048M and 1536M
   matrices.
-- Initrd contents: `/sbin/init`, `/bin/hello`, `/etc/motd` (3 files; the boot
-  log reports `ramfs mounted at / (3 files, ...)`).
+- Initrd contents: `/sbin/init`, `/bin/hello`, `/etc/motd` plus `/bin/sh`,
+  `/bin/echo`, `/bin/cat`, `/bin/ls` when `qiming-userland` is present
+  (7 files; the boot log reports `ramfs mounted at / (7 files, ...)`, or 3
+  without the userland checkout).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `scripts/test.py` headless QEMU test suite,
   `scripts/screenshot.sh` headless VGA capture, `scripts/ppm2png.py`,

@@ -25,6 +25,18 @@ USER_CFLAGS := -std=gnu11 -ffreestanding -fno-pie -fno-pic -fno-builtin \
                -Wall -Wextra -O2 -Iinclude/uapi
 USER_LDFLAGS := -nostdlib -static -z max-page-size=0x1000 --build-id=none -T user/user.ld
 
+# Optional userland programs from the separate qiming-userland repository.
+# Point USERLAND_DIR at a built checkout of that repository to ship
+# /bin/{sh,echo,cat,ls} in the initrd; without it the initrd only contains
+# the small programs built from this tree.
+USERLAND_DIR ?= ../qiming-userland
+USERLAND_PROGS := sh echo cat ls
+ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)
+USERLAND_BINS := $(addprefix $(BUILD)/initrd/root/bin/,$(USERLAND_PROGS))
+else
+USERLAND_BINS :=
+endif
+
 KERNEL_C   := $(wildcard kernel/*.c)
 KERNEL_ASM := kernel/entry.asm kernel/interrupts.asm kernel/sysentry.asm kernel/userprog.asm
 KERNEL_OBJS := $(patsubst kernel/%.c,$(BUILD)/obj/%.o,$(KERNEL_C)) \
@@ -79,8 +91,18 @@ $(BUILD)/initrd/root/etc/motd:
 	@mkdir -p $(dir $@)
 	printf 'QimingOS 0.1.0 -- hello from the ramfs\n' > $@
 
-$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/etc/motd
+$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/etc/motd $(USERLAND_BINS)
 	$(PYTHON) tools/mkinitrd.py $@ $(BUILD)/initrd/root
+
+ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)
+.PHONY: userland-build
+userland-build:
+	$(MAKE) -C $(USERLAND_DIR)
+
+$(BUILD)/initrd/root/bin/%: userland-build
+	@mkdir -p $(dir $@)
+	cp $(USERLAND_DIR)/build/$*.elf $@
+endif
 
 $(BUILD)/kernel.elf: $(KERNEL_OBJS) kernel/linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(KERNEL_OBJS)

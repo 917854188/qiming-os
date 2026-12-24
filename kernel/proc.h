@@ -9,6 +9,19 @@
 #define USER_STACK_PAGES 4           /* 16 KiB user stack */
 #define USER_ADDR_LIMIT  (1ULL << 47) /* user addresses must be below this */
 
+/* Per-process open file table. File descriptors 0, 1 and 2 are the console
+ * (stdin, stdout, stderr) and are handled by the syscall layer; regular file
+ * descriptors start at 3 and index this table directly. */
+#define PROC_MAX_FDS 16
+struct vfs_node;
+
+struct qk_file {
+    struct vfs_node *node;
+    u64 offset;
+    u32 flags;
+    u32 used;
+};
+
 /* Initialize the process table. Call once before spawning processes. */
 void proc_init(void);
 
@@ -19,6 +32,11 @@ int proc_spawn_image(const u8 *image, u64 size);
 /* Spawn a ring-3 process from an ELF64 file stored in the VFS
  * (for example "/sbin/init"). */
 int proc_spawn_path(const char *path);
+
+/* Like proc_spawn_path(), but pass an argument vector (argc pointers to
+ * NUL-terminated strings). With argc == 0 the program starts with its name
+ * as argv[0]. */
+int proc_spawn_path_argv(const char *path, const char *const *argv, int argc);
 
 /* Spawn the init program from the ramfs (/sbin/init). */
 int proc_spawn_init(void);
@@ -64,5 +82,22 @@ void proc_exit_current(int status) __attribute__((noreturn));
  * success or -QK_EFAULT if any page is not a mapped user page. */
 int copy_from_user(void *dst, u64 uva, size_t n);
 int copy_to_user(u64 uva, const void *src, size_t n);
+
+/* ---- per-process file table and current directory --------------------- */
+
+/* Open file description behind file descriptor `fd` (>= 3) of the calling
+ * process, or NULL if the descriptor is invalid or closed. */
+struct qk_file *proc_fd_get(int fd);
+
+/* Allocate the lowest free file descriptor (>= 3) for `node`. Returns the
+ * descriptor or -QK_EMFILE if the table is full. */
+int proc_fd_alloc(struct vfs_node *node, u32 flags);
+
+/* Close file descriptor `fd` (>= 3). Returns 0 or -QK_EBADF. */
+int proc_fd_close(int fd);
+
+/* Current working directory of the calling process (NULL outside a process). */
+struct vfs_node *proc_cwd(void);
+void proc_set_cwd(struct vfs_node *node);
 
 #endif /* QK_PROC_H */

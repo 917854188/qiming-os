@@ -4,8 +4,10 @@
 #include "io.h"
 #include "proc.h"
 #include "console.h"
+#include "input.h"
 #include "sched.h"
 #include "vfs.h"
+#include "string.h"
 #include "types.h"
 #include <qiming/syscall.h>
 
@@ -33,15 +35,10 @@ void syscall_init(void)
     wrmsr(MSR_SFMASK, SYSCALL_SFMASK);
 }
 
-/* ---- implemented syscalls ---------------------------------------------- */
+/* ---- console and file I/O ---------------------------------------------- */
 
-static i64 sys_write(u64 fd, u64 ubuf, u64 len)
+static i64 console_write_user(u64 ubuf, u64 len)
 {
-    if (fd != 1 && fd != 2)
-        return -QK_EBADF;
-    if (len == 0)
-        return 0;
-
     char kbuf[256];
     u64 done = 0;
     while (done < len) {
@@ -53,6 +50,367 @@ static i64 sys_write(u64 fd, u64 ubuf, u64 len)
     }
     return (i64)done;
 }
+
+/* Write to stdout/stderr (1, 2) or to an open file (fd >= 3). */
+static i64 sys_write(u64 fd, u64 ubuf, u64 len)
+{
+    if (fd == 1 || fd == 2) {
+        if (len == 0)
+            return 0;
+        return console_write_user(ubuf, len);
+    }
+    struct qk_file *f = proc_fd_get((int)fd);
+    if (!f)
+        return -QK_EBADF;
+    if ((f->flags & QK_O_ACCMODE) == QK_O_RDONLY)
+        return -QK_EBADF;
+    if (!f->node || f->node->type != VFS_TYPE_FILE)
+        return -QK_EBADF;
+    if (len == 0)
+        return 0;
+    if (f->flags & QK_O_APPEND)
+        f->offset = f->node->size;
+
+    char kbuf[256];
+    u64 done = 0;
+    while (done < len) {
+        size_t chunk = (size_t)MIN((u64)sizeof(kbuf), len - done);
+        if (copy_from_user(kbuf, ubuf + done, chunk) != 0)
+            return done ? (i64)done : -QK_EFAULT;
+        i64 w = vfs_write(f->node, f->offset, kbuf, chunk);
+        if (w < 0)
+            return done ? (i64)done : -QK_ENOSPC;
+        f->offset += (u64)w;
+        done += (u64)w;
+        if ((u64)w < chunk)
+            break;
+    }
+    return (i64)done;
+}
+
+/* Read stdin (fd 0) as a line from the console, or bytes from an open file. */
+static i64 sys_read(u64 fd, u64 ubuf, u64 len)
+{
+    if (len == 0)
+        return 0;
+    if (fd == 0) {
+        char kbuf[256];
+        size_t cap = (size_t)MIN((u64)sizeof(kbuf), len);
+        size_t count = 0;
+        for (;;) {
+            char c;
+            while (!input_try_getchar(&c))
+                sched_yield();
+            if (c == '\n') {
+                if (count < cap)
+                    kbuf[count++] = '\n';
+                console_write_n("\n", 1);
+                break;
+            }
+            if (c == '\b' || c == 0x7f) {
+                if (count > 0) {
+                    count--;
+                    console_write_n("\b \b", 3);
+                }
+                continue;
+            }
+            if (c >= 32 && c < 127 && count < cap) {
+                kbuf[count++] = c;
+                console_write_n(&c, 1);
+            }
+        }
+        if (count == 0)
+            return 0;
+        if (copy_to_user(ubuf, kbuf, count) != 0)
+            return -QK_EFAULT;
+        return (i64)count;
+    }
+    struct qk_file *f = proc_fd_get((int)fd);
+    if (!f)
+        return -QK_EBADF;
+    if ((f->flags & QK_O_ACCMODE) == QK_O_WRONLY)
+        return -QK_EBADF;
+    if (!f->node)
+        return -QK_EBADF;
+    if (f->node->type == VFS_TYPE_DIR)
+        return -QK_EISDIR;
+
+    char kbuf[256];
+    u64 done = 0;
+    while (done < len) {
+        size_t chunk = (size_t)MIN((u64)sizeof(kbuf), len - done);
+        i64 r = vfs_read(f->node, f->offset, kbuf, chunk);
+        if (r < 0)
+            return done ? (i64)done : -QK_EIO;
+        if (r == 0)
+            break;
+        if (copy_to_user(ubuf + done, kbuf, (size_t)r) != 0)
+            return done ? (i64)done : -QK_EFAULT;
+        f->offset += (u64)r;
+        done += (u64)r;
+        if ((u64)r < chunk)
+            break;
+    }
+    return (i64)done;
+}
+
+static i64 sys_openat(u64 dirfd, u64 upath, u64 flags, u64 mode)
+{
+    (void)mode;
+    char path[VFS_PATH_MAX];
+    int r = copy_string_from_user(path, upath, sizeof(path));
+    if (r != 0)
+        return r;
+    u32 fl = (u32)flags;
+    u32 acc = fl & QK_O_ACCMODE;
+    if (acc > QK_O_RDWR)
+        return -QK_EINVAL;
+
+    struct vfs_node *base = NULL; /* NULL means the root (absolute path) */
+    if (path[0] != '/') {
+        i64 dfd = (i64)dirfd;
+        if (dfd == QK_AT_FDCWD) {
+            base = proc_cwd();
+            if (!base)
+                base = vfs_root();
+        } else if (dfd >= 3) {
+            struct qk_file *df = proc_fd_get((int)dfd);
+            if (!df)
+                return -QK_EBADF;
+            if (!df->node || df->node->type != VFS_TYPE_DIR)
+                return -QK_ENOTDIR;
+            base = df->node;
+        } else {
+            return -QK_EBADF;
+        }
+    }
+
+    struct vfs_node *node = vfs_lookup_from(base, path);
+    if (!node) {
+        if (!(fl & QK_O_CREAT))
+            return -QK_ENOENT;
+        node = vfs_create_file_from(base, path, false);
+        if (!node)
+            return -QK_ENOSPC;
+    } else if (node->type == VFS_TYPE_DIR) {
+        if (acc != QK_O_RDONLY || (fl & (QK_O_CREAT | QK_O_TRUNC | QK_O_APPEND)))
+            return -QK_EISDIR;
+    } else if (fl & QK_O_TRUNC) {
+        node = vfs_create_file_from(base, path, true);
+        if (!node)
+            return -QK_EIO;
+    }
+
+    return proc_fd_alloc(node, fl);
+}
+
+static i64 sys_close(u64 fd)
+{
+    if (fd <= 2)
+        return 0;
+    if (fd >= PROC_MAX_FDS)
+        return -QK_EBADF;
+    return proc_fd_close((int)fd);
+}
+
+static i64 sys_lseek(u64 fd, u64 uoff, u64 whence)
+{
+    struct qk_file *f = proc_fd_get((int)fd);
+    if (!f || !f->node)
+        return -QK_EBADF;
+    if (f->node->type != VFS_TYPE_FILE)
+        return -QK_ESPIPE;
+
+    i64 off = (i64)uoff;
+    i64 base;
+    switch ((int)whence) {
+    case QK_SEEK_SET:
+        base = 0;
+        break;
+    case QK_SEEK_CUR:
+        base = (i64)f->offset;
+        break;
+    case QK_SEEK_END:
+        base = (i64)f->node->size;
+        break;
+    default:
+        return -QK_EINVAL;
+    }
+    i64 n = base + off;
+    if (n < 0)
+        return -QK_EINVAL;
+    f->offset = (u64)n;
+    return n;
+}
+
+static i64 sys_getdents64(u64 fd, u64 ubuf, u64 count);
+
+/* ---- metadata, directories and the current directory ------------------ */
+
+static void fill_stat(struct vfs_node *node, struct qk_stat *st)
+{
+    memset(st, 0, sizeof(*st));
+    if (node->type == VFS_TYPE_DIR) {
+        st->st_mode = QK_S_IFDIR | 0755;
+        st->st_size = 0;
+    } else {
+        st->st_mode = QK_S_IFREG | 0644;
+        st->st_size = node->size;
+    }
+}
+
+static i64 sys_stat(u64 upath, u64 ustat)
+{
+    char path[VFS_PATH_MAX];
+    int r = copy_string_from_user(path, upath, sizeof(path));
+    if (r != 0)
+        return r;
+    struct vfs_node *base = proc_cwd();
+    struct vfs_node *node = vfs_lookup_from(base, path);
+    if (!node)
+        return -QK_ENOENT;
+    struct qk_stat st;
+    fill_stat(node, &st);
+    if (copy_to_user(ustat, &st, sizeof(st)) != 0)
+        return -QK_EFAULT;
+    return 0;
+}
+
+static i64 sys_fstat(u64 fd, u64 ustat)
+{
+    struct qk_stat st;
+    memset(&st, 0, sizeof(st));
+    if (fd <= 2) {
+        st.st_mode = QK_S_IFCHR | 0666;
+        st.st_size = 0;
+    } else {
+        struct qk_file *f = proc_fd_get((int)fd);
+        if (!f || !f->node)
+            return -QK_EBADF;
+        fill_stat(f->node, &st);
+    }
+    if (copy_to_user(ustat, &st, sizeof(st)) != 0)
+        return -QK_EFAULT;
+    return 0;
+}
+
+static i64 sys_getcwd(u64 ubuf, u64 usize)
+{
+    struct vfs_node *cur = proc_cwd();
+    if (!cur)
+        cur = vfs_root();
+
+    const char *parts[32];
+    int np = 0;
+    while (cur && cur != vfs_root() && np < 32) {
+        parts[np++] = cur->name;
+        cur = cur->parent;
+    }
+    if (cur && cur != vfs_root())
+        return -QK_ERANGE;
+
+    char path[VFS_PATH_MAX];
+    size_t len = 0;
+    if (np == 0) {
+        path[len++] = '/';
+    } else {
+        for (int i = np - 1; i >= 0; i--) {
+            size_t l = strlen(parts[i]);
+            if (len + l + 2 > sizeof(path))
+                return -QK_ERANGE;
+            path[len++] = '/';
+            memcpy(path + len, parts[i], l);
+            len += l;
+        }
+    }
+    path[len] = '\0';
+    if (usize < (u64)len + 1)
+        return -QK_ERANGE;
+    if (copy_to_user(ubuf, path, len + 1) != 0)
+        return -QK_EFAULT;
+    return (i64)len;
+}
+
+static i64 sys_chdir(u64 upath)
+{
+    char path[VFS_PATH_MAX];
+    int r = copy_string_from_user(path, upath, sizeof(path));
+    if (r != 0)
+        return r;
+    struct vfs_node *cur = proc_cwd();
+    if (!cur)
+        cur = vfs_root();
+    struct vfs_node *node = vfs_lookup_from(cur, path);
+    if (!node)
+        return -QK_ENOENT;
+    if (node->type != VFS_TYPE_DIR)
+        return -QK_ENOTDIR;
+    proc_set_cwd(node);
+    return 0;
+}
+
+#define DIRENT64_HDR 19 /* d_ino(8) + d_off(8) + d_reclen(2) + d_type(1) */
+
+static i64 sys_getdents64(u64 fd, u64 ubuf, u64 count)
+{
+    struct qk_file *f = proc_fd_get((int)fd);
+    if (!f)
+        return -QK_EBADF;
+    if (!f->node)
+        return -QK_EBADF;
+    if (f->node->type != VFS_TYPE_DIR)
+        return -QK_ENOTDIR;
+    if (count == 0)
+        return -QK_EINVAL;
+
+    u8 kbuf[512];
+    u64 used = 0;
+    u64 index = f->offset;
+    for (;;) {
+        const char *name;
+        u8 type;
+        if (index == 0) {
+            name = ".";
+            type = QK_DT_DIR;
+        } else if (index == 1) {
+            name = "..";
+            type = QK_DT_DIR;
+        } else {
+            struct vfs_node *child = vfs_dir_entry(f->node, (u32)(index - 2));
+            if (!child)
+                break;
+            name = child->name;
+            type = child->type == VFS_TYPE_DIR ? QK_DT_DIR : QK_DT_REG;
+        }
+        size_t nlen = strlen(name);
+        u64 reclen = (DIRENT64_HDR + nlen + 1 + 7) & ~7ULL;
+        if (reclen > sizeof(kbuf) || used + reclen > count) {
+            if (used == 0)
+                return -QK_EINVAL;
+            break;
+        }
+        u8 *p = kbuf + used;
+        memset(p, 0, (size_t)reclen);
+        u64 ino = index + 1;
+        i64 off = (i64)(index + 1);
+        memcpy(p, &ino, 8);
+        memcpy(p + 8, &off, 8);
+        p[16] = (u8)(reclen & 0xff);
+        p[17] = (u8)((reclen >> 8) & 0xff);
+        p[18] = type;
+        memcpy(p + DIRENT64_HDR, name, nlen + 1);
+        used += reclen;
+        index++;
+    }
+    if (used == 0)
+        return 0;
+    if (copy_to_user(ubuf, kbuf, (size_t)used) != 0)
+        return -QK_EFAULT;
+    f->offset = index;
+    return (i64)used;
+}
+
+/* ---- process and timing syscalls --------------------------------------- */
 
 static i64 sys_nanosleep(u64 ureq)
 {
@@ -144,8 +502,32 @@ void syscall_dispatch(trap_frame_t *tf)
     i64 ret;
 
     switch (nr) {
+    case QK_SYS_read:
+        ret = sys_read(a1, a2, a3);
+        break;
     case QK_SYS_write:
         ret = sys_write(a1, a2, a3);
+        break;
+    case QK_SYS_open:
+        ret = sys_openat((u64)(i64)QK_AT_FDCWD, a1, a2, a3);
+        break;
+    case QK_SYS_close:
+        ret = sys_close(a1);
+        break;
+    case QK_SYS_stat:
+        ret = sys_stat(a1, a2);
+        break;
+    case QK_SYS_fstat:
+        ret = sys_fstat(a1, a2);
+        break;
+    case QK_SYS_lseek:
+        ret = sys_lseek(a1, a2, a3);
+        break;
+    case QK_SYS_getcwd:
+        ret = sys_getcwd(a1, a2);
+        break;
+    case QK_SYS_chdir:
+        ret = sys_chdir(a1);
         break;
     case QK_SYS_fork:
         ret = sys_fork(tf);
@@ -168,6 +550,12 @@ void syscall_dispatch(trap_frame_t *tf)
         break;
     case QK_SYS_sched_yield:
         ret = sys_sched_yield();
+        break;
+    case QK_SYS_openat:
+        ret = sys_openat(a1, a2, a3, a4);
+        break;
+    case QK_SYS_getdents64:
+        ret = sys_getdents64(a1, a2, a3);
         break;
     default:
         ret = -QK_ENOSYS;

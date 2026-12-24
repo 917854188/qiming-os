@@ -2,11 +2,13 @@
 
 Status: **draft; a subset is implemented.** This file defines the contract
 that ring-3 userland and every distribution will program against. As of
-2026-12-25 the kernel implements `write`, `exit`, `fork`, `execve`, `wait4`,
-`getpid`, `nanosleep` and `sched_yield` for static ELF64 programs (see the
-table); every other entry returns `-ENOSYS`. Once v0.1 ships, the user-visible rules here (register
-convention, numbering, error encoding) become stable: numbers are only ever
-added, never reused or changed; incompatible changes require a new version.
+2026-12-25 the kernel implements `read`, `write`, `open`, `close`, `stat`,
+`fstat`, `lseek`, `openat`, `getcwd`, `chdir`, `getdents64`, `exit`, `fork`,
+`execve`, `wait4`, `getpid`, `nanosleep` and `sched_yield` for static ELF64
+programs (see the table); every other entry returns `-ENOSYS`. Once v0.1
+ships, the user-visible rules here (register convention, numbering, error
+encoding) become stable: numbers are only ever added, never reused or changed;
+incompatible changes require a new version.
 
 ## Calling convention (x86-64)
 
@@ -39,7 +41,8 @@ Positive integers returned negated in `RAX`. v1 reserves: `EPERM=1`,
 `ENOENT=2`, `ESRCH=3`, `EINTR=4`, `EIO=5`, `E2BIG=7`, `EBADF=9`, `ECHILD=10`,
 `EAGAIN=11`, `ENOMEM=12`, `EACCES=13`, `EFAULT=14`, `EBUSY=16`, `EEXIST=17`,
 `ENOTDIR=20`, `EISDIR=21`, `EINVAL=22`, `ENFILE=23`, `EMFILE=24`, `ENOSPC=28`,
-`ESPIPE=29`, `EROFS=30`, `ENOSYS=38`, `ENOTEMPTY=39`, `ENAMETOOLONG=36`.
+`ESPIPE=29`, `EROFS=30`, `ERANGE=34`, `ENAMETOOLONG=36`, `ENOSYS=38`,
+`ENOTEMPTY=39`.
 (Matches the common Linux numbering so ports of existing code stay simple.)
 
 ## Syscall table v1
@@ -52,13 +55,13 @@ open flags (`QK_O_*`) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 
 | # | Name | Signature | Notes |
 |---|---|---|---|
-| 0 | `read` | `read(fd, buf, len)` | *planned* |
+| 0 | `read` | `read(fd, buf, len)` | **implemented**: `fd` 0 reads one line from the console (echoed, edited with backspace/delete, returned with its trailing `\n`, `\r` normalized to `\n`; blocks by yielding while no input is available, returns 0 at end of input, and at most `len` bytes, so bytes past `len` in the line are dropped); a file fd reads up to `len` bytes from its current offset and advances it, returning 0 at end of file, `-EBADF` for a bad or write-only fd, `-EISDIR` for a directory, `-EFAULT` for a bad user buffer |
 | 1 | `write` | `write(fd, buf, len)` | **implemented**: `fd` 1 (stdout) or 2 (stderr); copies the user buffer in 256-byte chunks and returns the bytes written, or `-EFAULT` on an unmapped user buffer (bytes already written are returned if a later chunk faults) |
-| 2 | `open` | `open(path, flags, mode)` | flags: `O_RDONLY=0`, `O_WRONLY=1`, `O_RDWR=2`, `O_CREAT=0100`, `O_TRUNC=01000`, `O_APPEND=02000` (octal, matching Linux values) |
-| 3 | `close` | `close(fd)` | |
-| 4 | `stat` | `stat(path, buf)` | struct layout in `include/uapi/stat.h` (to be defined) |
-| 5 | `fstat` | `fstat(fd, buf)` | |
-| 6 | `lseek` | `lseek(fd, off, whence)` | |
+| 2 | `open` | `open(path, flags, mode)` | **implemented**: flags (`QK_O_*`): access mode `O_RDONLY=0`, `O_WRONLY=1`, `O_RDWR=2` (`O_ACCMODE=3`), plus `O_CREAT=0100`, `O_TRUNC=01000`, `O_APPEND=02000` (octal, matching Linux values); `mode` is ignored; a relative `path` is resolved against the process's current directory; opening a directory is allowed in read-only mode (for `getdents64`), write flags on it return `-EISDIR`; returns the lowest free fd `0..15` (`-EMFILE` if the process has no free slot), `-ENOENT` if missing without `O_CREAT`, `-ENOTDIR` for a non-directory component, `-EISDIR` for `O_CREAT` on an existing directory, `-ENAMETOOLONG`, `-ENOSPC` if the ramfs cannot create the file, `-EFAULT` on a bad path or `-EINVAL` for an unknown flag bit |
+| 3 | `close` | `close(fd)` | **implemented**: closes a file fd (ends the process's use of the open file description, whose current offset is per process); `-EBADF` for an invalid fd; closing 0/1/2 is allowed and makes those descriptors invalid until reopened |
+| 4 | `stat` | `stat(path, buf)` | **implemented**: writes `struct qk_stat` (`u64 st_size`, `u32 st_mode`, `u32 st_pad`) to `buf`; `st_mode` is `S_IFREG=0100000` or `S_IFDIR=0040000`; relative paths resolve against the current directory; `-ENOENT`, `-ENOTDIR`, `-ENAMETOOLONG`, `-EFAULT` |
+| 5 | `fstat` | `fstat(fd, buf)` | **implemented**: like `stat` for an open fd; `-EBADF` if the fd is not open |
+| 6 | `lseek` | `lseek(fd, off, whence)` | **implemented**: `whence` is `SEEK_SET=0`, `SEEK_CUR=1` or `SEEK_END=2`; `off` may be negative but the resulting offset must be `>= 0`; the offset may be past current end of file (a subsequent write extends the file with zero bytes); returns the new absolute offset; `-EBADF` for a bad fd, `-EINVAL` for a bad `whence` or resulting negative offset, `-ESPIPE` on fd 0 |
 | 7 | `mmap` | `mmap(addr, len, prot, flags, fd, off)` | file-backed and anonymous |
 | 8 | `munmap` | `munmap(addr, len)` | |
 | 9 | `brk` | `brk(addr)` | returns new break |
@@ -71,20 +74,43 @@ open flags (`QK_O_*`) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 16 | `ioctl` | `ioctl(fd, cmd, arg)` | device-specific, see UAPI headers |
 | 17 | `dup2` | `dup2(oldfd, newfd)` | |
 | 18 | `pipe` | `pipe(fds)` | |
-| 19 | `getcwd` | `getcwd(buf, size)` | |
-| 20 | `chdir` | `chdir(path)` | |
+| 19 | `getcwd` | `getcwd(buf, size)` | **implemented**: writes the absolute path of the current directory (without a trailing `/`, root is `/`) plus a NUL terminator to `buf`; returns the length of the path excluding NUL; `-ERANGE` if `size` is too small (or 0), `-EFAULT` on a bad buffer |
+| 20 | `chdir` | `chdir(path)` | **implemented**: changes the process's current directory (path relative to the current directory, `/` absolute); the directory is pinned by the VFS node, so removing it is not required; `-ENOENT`, `-ENOTDIR` if not a directory, `-EACCES` if not searchable (not enforced yet), `-EFAULT` on a bad path |
 | 21 | `mkdir` | `mkdir(path, mode)` | |
 | 22 | `unlink` | `unlink(path)` | |
 | 23 | `gettimeofday` | `gettimeofday(tv, tz)` | `tz` unused, may be NULL |
 | 24 | `nanosleep` | `nanosleep(req, rem)` | **implemented**: `req` is `struct qk_timespec` (nanoseconds rounded up to the 10 ms kernel tick); negative fields or `tv_nsec >= 1e9` return `-EINVAL`; `rem` is ignored; sleeping happens with interrupts enabled |
 | 25 | `sched_yield` | `sched_yield()` | **implemented**: yields the current process's time slice |
-| 26 | `openat` | `openat(dirfd, path, flags, mode)` | preferred for new code |
-| 27 | `fchdir` | `fchdir(fd)` | |
-| 28 | `waitpid` | `waitpid(pid, status, options)` | convenience alias of `wait4` |
+| 26 | `openat` | `openat(dirfd, path, flags, mode)` | **implemented**: `dirfd` is `AT_FDCWD` (`-100`, meaning the current directory) or an fd open on a directory, in which case a relative path is resolved against that directory; absolute paths ignore `dirfd`; otherwise identical to `open` |
+| 27 | `fchdir` | `fchdir(fd)` | *planned* |
+| 28 | `waitpid` | `waitpid(pid, status, options)` | convenience alias of `wait4`; *planned* |
+| 29 | `getdents64` | `getdents64(fd, buf, len)` | **implemented**: `fd` must be an open directory; fills `buf` with packed `struct qk_dirent64` records (`u64 d_ino`, `i64 d_off`, `u16 d_reclen`, `u8 d_type`, NUL-terminated `d_name`, header 19 bytes, `d_reclen` padded to 8-byte alignment, `d_type` is `DT_DIR=4` or `DT_REG=8`, `d_ino` is an inode-like number derived from the node address); each call returns as many whole records as fit in `len` and advances the directory position, returning 0 when the directory is exhausted; returns `-EBADF` for a bad or non-directory fd, `-EINVAL` if `len` is smaller than one record, `-EFAULT` on a bad buffer |
 
-Reserved ranges: numbers `29..63` are kept free for early fixes before v0.1;
+Reserved ranges: numbers `30..63` are kept free for early fixes before v0.1;
 `256+` are for future extensions. New syscalls always take the next unused
 number and must be documented here in the same PR.
+
+## File descriptors and paths
+
+- Each process has its own descriptor table with 16 slots (`fd 0..15`), and
+  its own open file descriptions (node, flags, current offset); `fork` copies
+  the descriptors so that parent and child share the underlying file nodes
+  but seek independently, and `execve` keeps descriptors 0..15 open across the
+  image replacement.
+- On process start and after `execve`, fd 0, 1 and 2 are invalid; user
+  programs that want the console open `/dev`-less paths only indirectly — the
+  current userland writes through `write(1/2, ...)` and reads lines through
+  `read(0, ...)`, which the kernel serves from the console without an open fd.
+- Paths are absolute (`/...`) or relative to the current directory; `.` and
+  `..` components are supported; there are no symlinks, mount points, device
+  nodes or file permissions (the ramfs is a single flat tree mounted at `/`).
+  Path strings are limited to `VFS_PATH_MAX = 128` bytes, single path
+  components to `VFS_NAME_MAX = 32` bytes; longer paths return
+  `-ENAMETOOLONG`.
+- The only filesystem today is the ramfs built from the embedded initrd plus
+  files created at runtime (`open(O_CREAT)`, `mkdir` in the kernel shell,
+  `selftest`); limits: 64 files, 64 KiB per file, `-ENOSPC` when either limit
+  is reached. Everything is lost on reboot.
 
 ## Program image and memory layout
 
@@ -114,13 +140,23 @@ number and must be documented here in the same PR.
 - Programs are started from paths in the ramfs mounted at `/` (see
   `docs/architecture.md`): at boot the kernel starts `/sbin/init` as pid 1
   (`proc_spawn_init`), waits for it, and then starts the shell; `execve` loads
-  images such as `/bin/hello` by the same loader. File syscalls over the ramfs
-  (`open`/`read`/`close`/`mkdir` etc.) are not exposed yet and still return
-  `-ENOSYS`; `execve` is the only syscall that reads files today.
-- The embedded programs (`user/init.c` → `/sbin/init`, `user/hello.c` →
+  images such as `/bin/sh` by the same loader; the kernel shell's `run PATH
+  [ARGS...]` command starts an ELF with an `argv` and waits for it. A path
+  without a leading `/` in `execve` is resolved against the current directory.
+- The embedded kernel programs (`user/init.c` → `/sbin/init`, `user/hello.c` →
   `/bin/hello`, `user/fault.c` crash demo) are linked with `user/user.ld` and
   embedded in the kernel image by `kernel/userprog.asm`; `make` produces
   `build/user/init.elf`, `build/user/hello.elf` and `build/user/fault.elf`.
+  The full userland — `sh`, `echo`, `cat`, `ls` and a tiny freestanding C
+  library — lives in the separate repository
+  [qiming-userland](https://github.com/917854188/qiming-userland) and is
+  packed into the initrd by `make USERLAND_DIR=../qiming-userland` (the
+  default `USERLAND_DIR`); `make` skips it and uses only the embedded
+  programs if the directory is absent.
+- `include/uapi/qiming/syscall.h` also defines the shared file structures:
+  `struct qk_stat { u64 st_size; u32 st_mode; u32 st_pad; }`, the directory
+  entry `struct qk_dirent64`, `QK_AT_FDCWD = -100`, `QK_SEEK_*`,
+  `QK_DT_*` and `QK_S_IF*` constants.
 
 ## User-visible ABI headers
 

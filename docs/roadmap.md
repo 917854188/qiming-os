@@ -48,10 +48,17 @@ that process with a POSIX signal; `runfault` exits 139 = SIGSEGV; commit
 `ram0`, primary-master ATA PIO `ata0`) with `ls`, `cat`, `lsblk` and
 `blkread`. Slice 1.2 adds `fork`/`execve`/`wait4`: the kernel now starts
 `/sbin/init` as pid 1 and waits for it before the shell, and `init` forks a
-child that exits 42 and a child that `execve`s `/bin/hello` with an argv;
-the headless suite passes 71/71 checks at 2 GiB, 70/70 at 1536M and 69/69 at
-1024M. Not yet: pipes, file syscalls over the ramfs, the shell running in
-ring 3, the separate `qiming-userland` repository (`sh`, `echo`, `cat`, `ls`).
+child that exits 42 and a child that `execve`s `/bin/hello` with an argv.
+Slice 1.4 adds the file syscalls over the ramfs (`read`, `write`, `open`,
+`close`, `stat`, `fstat`, `lseek`, `openat`, `getcwd`, `chdir`, `getdents64`),
+per-process descriptor tables and current directories, a `run PATH [ARGS...]`
+shell command, and the separate
+[qiming-userland](https://github.com/917854188/qiming-userland) repository
+(`sh`, `echo`, `cat`, `ls` on a tiny freestanding C library) whose programs
+are packed into the initrd as `/bin/*`. The headless suite passes 89/89
+checks at 2 GiB, 88/88 at 1536M and 87/87 at 1024M. Not yet: pipes, signals
+(`kill`), `brk`/`mmap`, `mkdir`/`unlink` syscalls, and the kernel shell being
+replaced by `/bin/sh` running as pid 1 in ring 3.
 
 - GDT with TSS, ring 3 code/data segments, syscall/sysret (or int 0x80 first),
   per-process address space (higher-half kernel, user range split), process
@@ -59,10 +66,10 @@ ring 3, the separate `qiming-userland` repository (`sh`, `echo`, `cat`, `ls`).
 - Syscalls from `docs/syscall-abi.md` v1: at minimum read/write/open/close/
   exit/fork/execve/wait4/getpid/brk/mmap/munmap/getcwd/nanosleep/sched_yield.
 - `include/uapi/` headers installed; minimal userland: `init`, `sh`, `echo`,
-  `cat`, `ls` (separate repository `qiming-userland`).
+  `cat`, `ls` (separate repository `qiming-userland`, done: commit `3320f51`).
 - Exit criteria: kernel boots, loads `/sbin/init` from image, shell prompt in
   ring 3, selftest + CI cover a fork/exec/pipe demo; ABI document marked v1
-  and frozen.
+  and frozen. (Still open: pipes and the ring-3 login shell.)
 
 ## M3 — Filesystems, block layer, drivers
 

@@ -8,8 +8,16 @@ on:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    env:
+      USERLAND_DIR: qiming-userland
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check out qiming-userland (user-space programs)
+        uses: actions/checkout@v4
+        with:
+          repository: 917854188/qiming-userland
+          path: qiming-userland
 
       - name: Install toolchain
         run: |

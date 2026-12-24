@@ -16,7 +16,8 @@ drive, `-display none -serial stdio -monitor none -no-reboot`, and boots it
 twice. The first session waits for the `qiming> ` prompt, drives the serial
 shell (`about`, `dmesg`, `mem`, `e820`, `uptime`, `sleep 100`, `echo`, an
 unknown command, `threads`, `demo`, `selftest`, `ls /`, `cat /etc/motd`,
-`lsblk`, `blkread ata0 64 1`, `runuser`, `runfault`, `panic`), and checks the
+`lsblk`, `blkread ata0 64 1`, `runuser`, `runfault`, the userland `run`
+commands described below, `panic`), and checks the
 boot log (including the ramfs and block-layer boot lines), the high physmap,
 the log ring buffer, the ramfs files, the block devices and the selftest
 results. At boot the kernel starts `/sbin/init` from the ramfs as pid 1 and
@@ -30,23 +31,39 @@ with `nanosleep`, exits with status 0, and that the shell is running again
 afterwards. A second `runuser` checks that process slots and page tables are
 reusable (pid 7, children 8 and 9). `runfault` runs a ring-3 program
 that dereferences a bad pointer: it must print `user fault`, be killed with
-SIGSEGV (status 139) and leave the shell alive. The first session ends with
+SIGSEGV (status 139) and leave the shell alive. When the initrd carries the
+userland programs (built from the separate `qiming-userland` repository, 7
+ramfs files instead of 3), the suite drives those too: `run /bin/echo`,
+`run /bin/cat /etc/motd`, `run /bin/ls /bin` and `run /bin/ls -l /etc`,
+`run /bin/sh -c "echo sh-works; ls /bin"` (builtin plus a forked command),
+`sh -c "exit 7"`, `sh -c "nosuchcmd"` (exit 127), `sh -c "cd /etc; pwd; ls"`
+and `cat /nope` (exit 1), that a missing program is reported without spawning
+a process, an interactive `run /bin/sh` session (`$ ` prompt, `echo`, `cd`,
+`pwd`, `ls`, a missing file, an unknown command and `exit 5` propagating to
+`run`), and bare command names resolving in `/bin` (`run echo bare-name-ok`).
+The first session ends with
 the `panic` command (full register dump, CPU halted). The second session sends
 `fault` and checks the `#PF` diagnostic (vector, faulting RIP, `CR2=0`) and
 the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 71 checks. Set `QEMU_MEM` to run another size, e.g. `QEMU_MEM=1536M`
-(70 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (69 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+reports 89 checks (with userland; 71 without). Set `QEMU_MEM` to run another
+size, e.g. `QEMU_MEM=1536M`
+(88 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (87 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with
 `QEMU_MEM=1536M` without swap).
 
 Requirements: `qemu-system-x86_64`, Python 3.8+, `make`, `gcc`, `ld`,
-`objcopy`, `nasm`. On Debian/Ubuntu run `tools/setup-server.sh`.
+`objcopy`, `nasm`. On Debian/Ubuntu run `tools/setup-server.sh`. The
+user-space programs come from a sibling checkout of
+[qiming-userland](https://github.com/917854188/qiming-userland):
+`Makefile` builds `$(USERLAND_DIR)` (default `../qiming-userland`) and packs
+`/bin/sh`, `/bin/echo`, `/bin/cat` and `/bin/ls` into the initrd; without
+that checkout it silently builds the kernel with only the embedded programs.
 
 ## Debugging boot problems
 
@@ -95,10 +112,13 @@ at the top of `boot/stage2.asm` when debugging boot problems.
 
 ## CI
 
-`.github/workflows/ci.yml` runs `make` and `scripts/test.py` (at 2 GiB and
-1.5 GiB guest RAM) on every push to `main` and every pull request, and uploads
-the built image as an artifact.
-Other hosts (Gitee, GitLab, self-hosted) can reuse the same two commands.
+`.github/workflows/ci.yml` checks out the `917854188/qiming-userland`
+repository next to the kernel (into `qiming-userland/`, with
+`USERLAND_DIR=qiming-userland`), runs `make` and `scripts/test.py` (at 2 GiB
+and 1.5 GiB guest RAM) on every push to `main` and every pull request, and
+uploads the built image as an artifact.
+Other hosts (Gitee, GitLab, self-hosted) can reuse the same two commands after
+cloning `qiming-userland` beside the kernel tree.
 
 Notes from the first CI bring-up (GitHub-hosted `ubuntu-26.04`, GCC 15+,
 QEMU 10.2.1, NASM 3.01):

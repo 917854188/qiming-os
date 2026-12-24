@@ -79,13 +79,18 @@ static struct vfs_node *dir_mkdir(struct vfs_node *dir, const char *name)
 
 /*
  * Resolve all components of `path` except the last one and return the parent
- * directory; the last component is copied to `last`. When `create` is true,
- * missing intermediate directories are created (used while unpacking the
- * initrd). Returns NULL if the path is invalid or a component is not a dir.
+ * directory; the last component is copied to `last`. `base` is the directory
+ * relative paths start from (NULL, or an absolute path, means the root). When
+ * `create` is true, missing intermediate directories are created (used while
+ * unpacking the initrd). Returns NULL if the path is invalid or a component is
+ * not a dir.
  */
-static struct vfs_node *resolve_parent(const char *path, char *last, bool create)
+static struct vfs_node *resolve_parent_from(struct vfs_node *base, const char *path,
+                                            char *last, bool create)
 {
     struct vfs_node *cur = &root;
+    if (base && path[0] != '/')
+        cur = base;
     const char *p = path;
 
     last[0] = '\0';
@@ -156,7 +161,7 @@ bool vfs_init(void)
         off += nl;
 
         char last[VFS_NAME_MAX];
-        struct vfs_node *parent = resolve_parent(path, last, true);
+        struct vfs_node *parent = resolve_parent_from(NULL, path, last, true);
         if (!parent || !last[0] || strcmp(last, ".") == 0 || strcmp(last, "..") == 0)
             return false;
 
@@ -193,17 +198,23 @@ bool vfs_init(void)
     return true;
 }
 
-struct vfs_node *vfs_lookup(const char *path)
+struct vfs_node *vfs_lookup_from(struct vfs_node *base, const char *path)
 {
     if (!path || !*path)
         return NULL;
-    while (*path == '/')
-        path++;
-    if (!*path)
-        return &root;
+    const char *p = path;
+    if (*p == '/') {
+        base = NULL;
+        while (*p == '/')
+            p++;
+        if (!*p)
+            return &root;
+    } else if (!base) {
+        base = &root;
+    }
 
     char last[VFS_NAME_MAX];
-    struct vfs_node *parent = resolve_parent(path, last, false);
+    struct vfs_node *parent = resolve_parent_from(base, path, last, false);
     if (!parent)
         return NULL;
     if (strcmp(last, ".") == 0)
@@ -211,6 +222,11 @@ struct vfs_node *vfs_lookup(const char *path)
     if (strcmp(last, "..") == 0)
         return parent->parent ? parent->parent : &root;
     return dir_find(parent, last);
+}
+
+struct vfs_node *vfs_lookup(const char *path)
+{
+    return vfs_lookup_from(NULL, path);
 }
 
 const u8 *vfs_file_data(struct vfs_node *node, u64 *size)
@@ -222,9 +238,10 @@ const u8 *vfs_file_data(struct vfs_node *node, u64 *size)
     return node->data;
 }
 
-struct vfs_node *vfs_create_file(const char *path, bool truncate)
+struct vfs_node *vfs_create_file_from(struct vfs_node *base, const char *path,
+                                      bool truncate)
 {
-    struct vfs_node *n = vfs_lookup(path);
+    struct vfs_node *n = vfs_lookup_from(base, path);
     if (n) {
         if (n->type != VFS_TYPE_FILE)
             return NULL;
@@ -237,8 +254,13 @@ struct vfs_node *vfs_create_file(const char *path, bool truncate)
     if (!path || !*path || file_count >= VFS_MAX_FILES)
         return NULL;
 
+    if (path[0] == '/')
+        base = NULL;
+    else if (!base)
+        base = &root;
+
     char last[VFS_NAME_MAX];
-    struct vfs_node *parent = resolve_parent(path, last, false);
+    struct vfs_node *parent = resolve_parent_from(base, path, last, false);
     if (!parent || !last[0] || strcmp(last, ".") == 0 || strcmp(last, "..") == 0)
         return NULL;
 
@@ -248,6 +270,28 @@ struct vfs_node *vfs_create_file(const char *path, bool truncate)
     dir_add(parent, n);
     file_count++;
     return n;
+}
+
+struct vfs_node *vfs_create_file(const char *path, bool truncate)
+{
+    return vfs_create_file_from(NULL, path, truncate);
+}
+
+struct vfs_node *vfs_dir_entry(struct vfs_node *dir, u32 index)
+{
+    if (!dir || dir->type != VFS_TYPE_DIR)
+        return NULL;
+    u32 i = 0;
+    for (struct vfs_node *c = dir->children; c; c = c->next, i++) {
+        if (i == index)
+            return c;
+    }
+    return NULL;
+}
+
+struct vfs_node *vfs_root(void)
+{
+    return &root;
 }
 
 i64 vfs_read(struct vfs_node *node, u64 offset, void *buf, u64 len)
