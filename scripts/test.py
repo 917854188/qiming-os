@@ -244,6 +244,13 @@ def main():
             panic_seen = True
         except TimeoutError:
             panic_seen = False
+        # Wait for the whole diagnostic to arrive: the serial log is written
+        # in several chunks and the first marker can appear before the
+        # panic message itself (observed on a faster CI runner).
+        try:
+            s.wait_for("The system has been halted", 5.0, start=start)
+        except TimeoutError:
+            pass
         panic_out = s.snapshot()[start:].decode(errors="replace")
         check("panic: diagnostic printed", panic_seen and "panic requested by the user" in panic_out, panic_out)
         time.sleep(0.3)
@@ -265,7 +272,12 @@ def main():
             fault_seen = True
         except TimeoutError:
             fault_seen = False
-        time.sleep(0.2)
+        # Wait for the final halt line instead of a fixed sleep so the
+        # whole register dump is present before we snapshot the serial log.
+        try:
+            s2.wait_for("The system has been halted", 5.0, start=start)
+        except TimeoutError:
+            pass
         fault_out = s2.snapshot()[start:].decode(errors="replace")
         check("fault: #PF panic reported with RIP and CR2",
               fault_seen and "#PF page fault" in fault_out
