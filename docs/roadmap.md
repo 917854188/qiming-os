@@ -129,7 +129,8 @@ the embedded `/bin/jobtest` (5 checks), `sh` background commands `&` and
 the `jobs`/`fg`/`bg` builtins, `kill` names `CONT`/`STOP`/`TSTP` and `cat`
 retrying `-EINTR`; the initrd now carries 27 files with the userland and
 the suite passes 161/161 checks at 2 GiB, 160/160 at 1536M and 159/159 at
-1024M. Not yet: nested signals, `SA_RESTART`, process groups and sessions,
+1024M. The M4 slices below keep the suite green and end at 28 initrd files
+and 171/170/169 checks at 2 GiB/1536M/1024M. Not yet: nested signals, `SA_RESTART`, process groups and sessions,
 and the kernel shell being replaced by `/bin/sh` running as pid 1 in ring
 3.
 
@@ -172,8 +173,14 @@ and the kernel shell being replaced by `/bin/sh` running as pid 1 in ring
   `make menuconfig` scaffold), feature flags enabling tiny builds
   (**done, slice 3.0**: `Kconfig` with `USERLAND`/`DEMO_REPO`/
   `EMBEDDED_TESTS`/`DEV`/`QFS`, `scripts/kconfig.py`, `docs/kconfig.md`,
-  a tiny build with a 3-file initrd and ~90 KB kernel, CI smoke step).
-- Loadable kernel modules (`.ko`), relocated ELF modules, module symbols.
+  a tiny build with a 4-file initrd and ~98 KB kernel, CI smoke step).
+- Loadable kernel modules (`.ko`), relocated ELF modules, module symbols
+  (**done, slice 3.4**: `include/qiming/module.h` + `kernel/module.c` ELF64
+  `ET_REL` loader with `SHT_SYMTAB`/`SHT_RELA` relocations and an exported
+  symbol table, dynamic shell commands, `insmod`/`rmmod`/`lsmod`, the example
+  `/lib/modules/hello.ko` registering `hello [ARG]`, initrd 28 files
+  (11 without userland, 4 tiny), suite 171/170/169 checks, CI tiny/ISO/distro
+  smokes expecting 4/28/24 files; remainder: module dependencies/parameters).
 - `make iso` (El Torito) (**done, slice 3.1**: `tools/mkiso.py` wraps
   `qiming.img` as a no-emulation boot image; stage1 falls back to the
   BIOS-loaded CD image when INT 13h is unavailable and stage2 reads the
@@ -183,7 +190,7 @@ and the kernel shell being replaced by `/bin/sh` running as pid 1 in ring
   builds the kernel (own Kconfig-style config), a `qiming-userland`
   checkout, a `welcome` `.qpk` package and `qiming-minimal.iso` out-of-tree
   in `distro/minimal/out/`, writes `manifest.txt`/`SHA256SUMS`, smoke-boots
-  the ISO (23-file ramfs) and is run in CI; `INITRD_OVERLAY` +
+  the ISO (24-file ramfs) and is run in CI; `INITRD_OVERLAY` +
   `tools/mkinitrd.py` overlay merging, `-DINITRD_PATH`/`-DFAULT_PATH` in
   `kernel/userprog.asm`).
 - Release engineering: `CHANGELOG.md`, signed `SHA256SUMS`, reproducible

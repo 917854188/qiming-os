@@ -349,6 +349,26 @@ All notable user-visible changes are recorded here. The format follows
   `docs/release.md` documents the tooling, artifacts, verification, signing
   and release steps. The first tag (`v0.1.0`) is still pending; the tag
   workflow is untested until then.
+- Loadable kernel modules (M4 slice 3.4): new `include/qiming/module.h` and
+  `kernel/module.c` implement a runtime loader for ELF64 relocatable objects
+  (ET_REL, EM_X86_64) from the ramfs. The loader copies the `SHF_ALLOC`
+  sections into an aligned heap image (module file up to 256 KiB, image up to
+  512 KiB, 64 sections, `MODULE_MAX = 8` modules), resolves undefined symbols
+  against a small exported table (`kprintf`, `kmalloc`, `kfree`, `memset`,
+  `memcpy`, `strcmp`, `shell_register_command`, `shell_unregister_command`,
+  `sched_sleep_ms`) and applies `SHT_RELA` relocations
+  (`R_X86_64_NONE/64/PC32/PLT32/32/32S`; unresolved symbols and unknown
+  relocation types are reported and the module rejected). A module must
+  define `int qiming_module_init(void)` and may define
+  `void qiming_module_exit(void)`; a failing init is unloaded again. The
+  shell gained a dynamic command table
+  (`shell_register_command`/`shell_unregister_command`, listed by `help`)
+  and the `insmod PATH`, `rmmod NAME` and `lsmod` commands. The example
+  module `/lib/modules/hello.ko` (`kernel/modules/hello.c`) registers the
+  `hello [ARG]` command and prints `[hello.ko] init`/`[hello.ko] exit`. The
+  initrd now carries 28 files (11 without userland, 4 with every Kconfig
+  symbol off); the suite passes 171/170/169 checks at 2048M/1536M/1024M, the
+  ISO smoke test expects 28 files and the minimal distro 24 files.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -386,18 +406,26 @@ All notable user-visible changes are recorded here. The format follows
   (`run /bin/jobtest` reporting 5 passed checks, `sh` background commands
   reported as `Done`/`Running` by `jobs`, and an interactive `sh` where
   Ctrl-Z stops `cat` (`[1] Stopped cat`), `jobs` lists it, `fg %1` resumes
-  it, Ctrl-C kills it (`sh: killed by signal 2`) and the shell exits 0);
-  defaults to `-m 2048M` (161 checks; `QEMU_MEM=1536M` gives 160,
-  `QEMU_MEM=1024M` gives 159), and CI runs the 2048M and 1536M matrices.
+  it, Ctrl-C kills it (`sh: killed by signal 2`) and the shell exits 0)
+  and the loadable-module scenarios (`ls /lib/modules` listing `hello.ko`,
+  `insmod /lib/modules/hello.ko` running the module init and printing
+  `[module] loaded hello (`, `lsmod`, the module's `hello`/`hello again`
+  command counting its calls and receiving its argument, a duplicate
+  `insmod` rejected as already loaded, `rmmod hello` running the exit and
+  unloading it, `hello` then reported as an unknown command, a missing
+  module path failing, and `help` listing `insmod`/`rmmod`/`lsmod`);
+  defaults to `-m 2048M` (171 checks; `QEMU_MEM=1536M` gives 170,
+  `QEMU_MEM=1024M` gives 169), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
-  `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/etc/motd` plus
+  `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/etc/motd`,
+  `/lib/modules/hello.ko` (the example loadable module) plus
   `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
   `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`, `/bin/wc`,
   `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv` and `/bin/uname` when
   `qiming-userland` is present, plus the demo repository `/repo/index.json`
-  and `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (27 files; the boot log
-  reports `ramfs mounted at / (27 files, ...)`, or 10 without the userland
-  checkout).
+  and `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (28 files; the boot log
+  reports `ramfs mounted at / (28 files, ...)`, or 11 without the userland
+  checkout, or 4 with every Kconfig symbol off).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `tools/mkfs.py` QFS1 data disk image builder,
   `tools/mkpkg.py` `.qpk`/repository builder (the `/repo` demo),
@@ -479,8 +507,13 @@ All notable user-visible changes are recorded here. The format follows
   only the file's `size` bytes).
 - `scripts/test.py`: two truncation checks compared against literal
   backslash-`r`-backslash-`n` instead of CRLF; the ramfs boot check now
-  accepts 4, 5, 7, 8, 10, 11, 12, 18, 20, 21, 22, 23, 26 or 27 files so the boot checks run in
-  every configuration.
+  accepts 4, 5, 7, 8, 10, 11, 12, 18, 20, 21, 22, 23, 24, 26, 27 or 28 files
+  so the boot checks run in every configuration.
+- `scripts/test.py` required a particular interleaving of the two `demo`
+  threads (`demo1 step 2` before `demo2 step 4`); under timer preemption
+  one thread could reach its end before the other yielded, failing the
+  check on CI. It now asserts that each thread started before the other
+  finished.
 - `user/sigtest.c`: an escaped `\"\/etc\"` literal produced a multi-character
   constant warning; the test string is now `"/etc"`.
 - The 1.5 GiB CI job lost six bytes ("hello ") from the middle of a pasted

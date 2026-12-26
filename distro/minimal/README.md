@@ -64,7 +64,8 @@ qemu-system-x86_64 -cdrom out/qiming-minimal.iso -boot d \
 
 The base initrd (`/sbin/init`, `/bin/hello`, `/etc/motd`, the userland
 programs and `/etc/os-release`, `/repo/index.json` and the welcome package)
-ends up with 23 files; the boot log reports the count.
+ends up with 24 files (including the example module `/lib/modules/hello.ko`);
+the boot log reports the count.
 
 ## Forking
 

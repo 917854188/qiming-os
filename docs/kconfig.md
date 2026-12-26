@@ -20,7 +20,9 @@ Without a `.config` file every symbol takes its declared default, so a plain
 | `CONFIG_QFS` | `y` | Mount the QFS1 filesystem on `ata1` at `/disk` during boot (`qfs_init()`). With it off there is no `/disk` mount. |
 
 With every symbol enabled and a userland checkout present, the initrd holds
-27 files. With no `.config` the defaults are all `y`.
+28 files. The core entries (`/sbin/init`, `/bin/hello`, `/etc/motd` and the
+example module `/lib/modules/hello.ko`) are always packed; the symbols gate
+the rest. With no `.config` the defaults are all `y`.
 
 ## Files and formats
 
@@ -66,16 +68,18 @@ make defconfig
 make USERLAND_DIR=../qiming-userland
 ```
 
-Partial build without userland, `/dev` or `/disk` (10 initrd files: init,
-hello, motd, the five self-tests and the two `/repo` files):
+Partial build without userland, `/dev` or `/disk` (11 initrd files: init,
+hello, motd, the five self-tests, the example module `hello.ko` and the two
+`/repo` files):
 
 ```sh
 printf '1\n4\n5\ns\n' | make menuconfig   # toggle USERLAND, DEV, QFS off
 make
 ```
 
-Tiny build — everything off (3 initrd files: `/sbin/init`, `/bin/hello`,
-`/etc/motd`; about a 90 KB kernel; boots to the kernel shell):
+Tiny build — everything off (4 initrd files: `/sbin/init`, `/bin/hello`,
+`/etc/motd`, `/lib/modules/hello.ko`; about a 98 KB kernel; boots to the
+kernel shell):
 
 ```sh
 printf '1\n2\n3\n4\n5\ns\n' | make menuconfig
@@ -92,7 +96,7 @@ build/autoconf.h`), for example in a distribution recipe that ships its own
 The CI workflow first runs a Kconfig smoke test: it drives `make menuconfig`
 non-interactively to turn all five symbols off, builds, checks that
 `build/initrd.img` is smaller than 60 KB, boots the tiny image and requires
-the boot log to show `ramfs mounted at / (3 files` and the `qiming> `
+the boot log to show `ramfs mounted at / (4 files` and the `qiming> `
 prompt. The main build step then runs `make defconfig && make clean && make`
 so the default configuration is exercised on every push, followed by the
 2 GiB and 1.5 GiB test suites.

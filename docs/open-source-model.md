@@ -92,6 +92,6 @@ reimplement it.
 - **M2** userland + syscall ABI v1, `/sbin/init`, shell.
 - **M3** VFS + ramfs/QFS, block driver, `qpm` package manager prototype.
 - **M4** `make iso`, Kconfig, release tooling (`make release`,
-  tag-driven workflow), `qiming-distro-minimal` example, loadable modules,
-  first tag **v0.1.0**.
+  tag-driven workflow), `qiming-distro-minimal` example, loadable modules
+  (all implemented; the first tag **v0.1.0** is pending).
 - Later: networking, SMP, portability, LTS branches.

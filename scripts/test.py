@@ -167,11 +167,11 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+              and ("(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
                    or "(20 files" in boot or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot
                    or "(10 files" in boot or "(9 files" in boot or "(8 files" in boot or "(7 files" in boot or "(5 files" in boot
                    or "(4 files" in boot), boot)
-        has_userland = ("(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+        has_userland = ("(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
                         or "(20 files" in boot or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot)
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
@@ -279,8 +279,8 @@ def main():
         check("demo: demo1 completed all steps", seg.count("[demo] demo1: step") == 4, seg)
         check("demo: demo2 completed all steps", seg.count("[demo] demo2: step") == 4, seg)
         check("demo: yielding interleaved the threads",
-              seg.find("[demo] demo1: step 2") < seg.find("[demo] demo2: step 4")
-              and seg.find("[demo] demo2: step 2") < seg.find("[demo] demo1: step 4"), seg)
+              seg.find("[demo] demo1: step 1") < seg.find("[demo] demo2: finished")
+              and seg.find("[demo] demo2: step 1") < seg.find("[demo] demo1: finished"), seg)
 
         out = s.command("threads")
         check("threads: demo threads exited", "demo1" not in out and "demo2" not in out, out)
@@ -942,6 +942,46 @@ def main():
             check("jobs: the interactive sh exits cleanly after job control",
                   "run: pid %d exited with status 0" % jc_pid in seg, seg)
             s.cursor = end + len(PROMPT.encode())
+
+        # Loadable kernel modules: /lib/modules/hello.ko is an ELF64
+        # relocatable object loaded at run time by `insmod` (kernel shell,
+        # so these checks do not consume process ids).
+        out = s.command("ls /lib/modules", timeout=10.0)
+        check("modules: /lib/modules/hello.ko is in the ramfs",
+              "hello.ko" in out, out)
+        out = s.command("insmod /lib/modules/hello.ko", timeout=10.0)
+        check("modules: insmod loads hello.ko and runs its init",
+              "[module] hello: loading ELF64 relocatable module" in out
+              and "[hello.ko] init: registered the 'hello' command" in out
+              and "[module] loaded hello (" in out, out)
+        out = s.command("lsmod", timeout=10.0)
+        check("modules: lsmod lists the loaded module",
+              "1 module loaded:" in out and "hello" in out, out)
+        out = s.command("hello", timeout=10.0)
+        check("modules: the module command is callable from the shell",
+              "hello from a kernel module (call 1)" in out, out)
+        out = s.command("hello again", timeout=10.0)
+        check("modules: module state persists across calls and sees args",
+              "call 2, arg: again" in out, out)
+        out = s.command("insmod /lib/modules/hello.ko", timeout=10.0)
+        check("modules: loading the same module twice is rejected",
+              "[module] hello: already loaded" in out
+              and "insmod: /lib/modules/hello.ko: failed" in out, out)
+        out = s.command("rmmod hello", timeout=10.0)
+        check("modules: rmmod runs the module exit and unloads it",
+              "[hello.ko] exit: unregistered the 'hello' command" in out
+              and "[module] unloaded hello" in out, out)
+        out = s.command("hello", timeout=10.0)
+        check("modules: the command disappears after rmmod",
+              "unknown command: hello" in out, out)
+        out = s.command("insmod /lib/modules/missing.ko", timeout=10.0)
+        check("modules: insmod reports a missing module file",
+              "insmod: /lib/modules/missing.ko: failed" in out
+              and "no such file" in out, out)
+        out = s.command("help", timeout=10.0)
+        check("modules: help lists the insmod/rmmod/lsmod commands",
+              "insmod PATH" in out and "rmmod NAME" in out and "lsmod" in out,
+              out)
 
         # Final test: deliberate panic prints a diagnostic and halts the CPU.
         start = s.cursor

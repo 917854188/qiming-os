@@ -40,7 +40,7 @@ jobs:
           timeout 10 qemu-system-x86_64 -drive format=raw,file=build/qiming.img \
             -drive format=raw,file=build/data.img,index=1,if=ide -m 2048M \
             -display none -serial stdio -monitor none -no-reboot > /tmp/tiny.log 2>&1 || true
-          grep -q "ramfs mounted at / (3 files" /tmp/tiny.log
+          grep -q "ramfs mounted at / (4 files" /tmp/tiny.log
           grep -q "qiming> " /tmp/tiny.log
 
       - name: Build kernel and image
@@ -55,14 +55,14 @@ jobs:
           timeout 10 qemu-system-x86_64 -cdrom build/qiming.iso -boot d \
             -drive format=raw,file=build/data.img,index=1,if=ide -m 2048M \
             -display none -serial stdio -monitor none -no-reboot > /tmp/iso.log 2>&1 || true
-          grep -q "ramfs mounted at / (27 files" /tmp/iso.log
+          grep -q "ramfs mounted at / (28 files" /tmp/iso.log
           grep -q "qiming> " /tmp/iso.log
 
       - name: Distro minimal recipe (kernel + userland + package + ISO)
         run: |
           bash distro/minimal/build.sh
           cat distro/minimal/out/manifest.txt distro/minimal/out/SHA256SUMS
-          grep -q "ramfs mounted at / (23 files" distro/minimal/out/smoke.log
+          grep -q "ramfs mounted at / (24 files" distro/minimal/out/smoke.log
 
       - name: Run QEMU self-test suite (2 GiB)
         run: python3 scripts/test.py

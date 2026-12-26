@@ -29,7 +29,9 @@ kernel and its distributions follow.
   (`TIOCGWINSZ`), the `rename`/`uname` syscalls (files can be renamed on
   ramfs and QFS1, including replacing an existing file), job control
   (`SIGSTOP`/`SIGTSTP`/`SIGCONT`, `wait4` `WNOHANG`/`WUNTRACED`/`WCONTINUED`,
-  Ctrl-Z, and `sh` `&`/`jobs`/`fg`/`bg`), and userland
+  Ctrl-Z, and `sh` `&`/`jobs`/`fg`/`bg`), loadable kernel modules
+  (`insmod`/`rmmod`/`lsmod`, ELF64 relocatable objects such as
+  `/lib/modules/hello.ko`), and userland
   programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
@@ -47,7 +49,8 @@ boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
             ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO),
-            SYSCALL entry, self-tests
+            loadable kernel modules (module.c, modules/hello.c), SYSCALL
+            entry, self-tests
 user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
             hello.c (/bin/hello, loaded by execve), sigtest.c (/bin/sigtest,
             signal/small-syscall checks), heaptest.c (/bin/heaptest, brk/mmap
@@ -100,8 +103,13 @@ five `Kconfig` symbols (`USERLAND`, `DEMO_REPO`, `EMBEDDED_TESTS`, `DEV`,
 `QFS`), `make oldconfig` keeps answers and adds new symbols, and
 `make mrproper` removes `.config` plus the build directory. With no
 `.config` every symbol takes its default (the full build); turning all five
-off gives a tiny build with a 3-file initrd and a ~90 KB kernel that boots
+off gives a tiny build with a 4-file initrd and a ~98 KB kernel that boots
 to the kernel shell. See [docs/kconfig.md](docs/kconfig.md).
+
+The example loadable kernel module is packed as `/lib/modules/hello.ko`.
+In the kernel shell, `insmod /lib/modules/hello.ko` loads it and registers
+the `hello [ARG]` command; `lsmod` lists loaded modules and `rmmod hello`
+runs its exit function and unloads it. See [kernel/modules/hello.c](kernel/modules/hello.c).
 
 `build/data.img` is a 512 KiB QFS1 filesystem attached as the second IDE disk
 (`ata1`) and mounted at `/disk` at boot. The kernel shell's `mkfs [DEV]` and
@@ -136,7 +144,9 @@ and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`,
 `/bin/mkdir`, `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`,
 `/bin/wc`, `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv` and `/bin/uname`
 into the initrd; the shell command
-`run /bin/sh` then starts the ring-3 shell. The embedded `/bin/heaptest` (no
+`run /bin/sh` then starts the ring-3 shell. The initrd also carries the
+example loadable kernel module `/lib/modules/hello.ko` (loaded with the
+kernel shell's `insmod`). The embedded `/bin/heaptest` (no
 userland checkout needed) exercises `brk`, `mmap` and `munmap` from ring 3:
 run `run /bin/heaptest` in the shell, `/bin/devtest` checks the `/dev`
 character devices and `ioctl` (`run /bin/devtest`), `/bin/jobtest` checks

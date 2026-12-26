@@ -35,8 +35,8 @@ again afterwards. A second `runuser` checks that process slots and page
 tables are reusable (pid 9, children 10, 11 and 12). `runfault` runs a ring-3 program
 that dereferences a bad pointer: it must print `user fault`, be killed with
 SIGSEGV (status 139) and leave the shell alive. When the initrd carries the
-userland programs (built from the separate `qiming-userland` repository, 27
-ramfs files instead of 10), the suite drives those too: `run /bin/echo`,
+userland programs (built from the separate `qiming-userland` repository, 28
+ramfs files instead of 11), the suite drives those too: `run /bin/echo`,
 `run /bin/cat /etc/motd`, `run /bin/ls /bin` and `run /bin/ls -l /etc`,
 `run /bin/sh -c "echo sh-works; ls /bin"` (builtin plus a forked command),
 `sh -c "exit 7"`, `sh -c "nosuchcmd"` (exit 127), `sh -c "cd /etc; pwd; ls"`
@@ -130,6 +130,15 @@ prints `[1] Stopped cat`), `jobs` lists `[1] Stopped cat`, `fg %1`
 prints `[1] cat` and resumes it (a line typed afterwards is echoed and
 read), then Ctrl-C kills the foreground `cat` (`sh: killed by signal
 2`) and `exit 0` returns to the kernel shell.
+Loadable kernel modules are checked with the kernel shell: `ls /lib/modules`
+lists `hello.ko`; `insmod /lib/modules/hello.ko` loads the ELF64 relocatable
+object, runs its init and prints `[hello.ko] init` and `[module] loaded hello
+(`; `lsmod` lists the loaded module; `hello` and `hello again` call the
+module's registered command (call 1, then call 2 with `arg: again`); a second
+`insmod` is rejected (`[module] hello: already loaded`, `insmod: ...:
+failed`); `rmmod hello` runs the module exit and prints `[module] unloaded
+hello`; `hello` then reports `unknown command`; `insmod
+/lib/modules/missing.ko` fails; and `help` lists `insmod`/`rmmod`/`lsmod`.
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -153,11 +162,11 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 161 checks (with the userland checkout; the kernel-only build
+reports 171 checks (with the userland checkout; the kernel-only build
 without it is not part of the automated matrix). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(160 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (159 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(170 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (169 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with
@@ -171,11 +180,12 @@ user-space programs come from a sibling checkout of
 `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
 `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`, `/bin/wc`,
 `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv` and `/bin/uname` into the
-initrd (27 ramfs files including the
+initrd (28 ramfs files including the
 embedded `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
-`/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/etc/motd` and the `/repo` demo
+`/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/etc/motd`, the example
+module `/lib/modules/hello.ko` and the `/repo` demo
 repository); without that checkout it silently builds the kernel with only
-the embedded programs plus the `/repo` demo (10 ramfs files).
+the embedded programs, the example module and the `/repo` demo (11 ramfs files).
 The same `Makefile`
 builds `build/data.img` (QFS1, 64 entries × 64 KiB, 512 KiB data area) with
 `tools/mkfs.py`; `make run` attaches it as the second IDE disk so the shell
@@ -241,7 +251,7 @@ the ramfs mount and prompt), the minimal distro recipe
 (`bash distro/minimal/build.sh`, which builds the kernel + userland +
 `welcome` package out-of-tree into `distro/minimal/out/`, writes
 `manifest.txt`/`SHA256SUMS`, boots `qiming-minimal.iso` and checks its
-23-file ramfs and prompt) and `scripts/test.py` (at 2 GiB and 1.5 GiB guest
+24-file ramfs and prompt) and `scripts/test.py` (at 2 GiB and 1.5 GiB guest
 RAM) on every push to `main` and every pull request, and uploads the built
 image as an artifact. Pushing a `v*` tag runs `.github/workflows/release.yml`
 instead of the normal CI: it builds a release set with `tools/mkrelease.sh`

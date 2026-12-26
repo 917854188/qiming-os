@@ -17,11 +17,67 @@
 #include "vfs.h"
 #include "blk.h"
 #include "qfs.h"
+#include "module.h"
 
 #define LINE_MAX 128
+#define DYN_CMD_MAX 8
+#define DYN_CMD_NAME 32
 
 static const boot_info_t *g_bi;
 static char line[LINE_MAX];
+
+struct dyn_cmd {
+    char name[DYN_CMD_NAME];
+    void (*fn)(char *arg);
+    int used;
+};
+
+static struct dyn_cmd dyn_cmds[DYN_CMD_MAX];
+
+int shell_register_command(const char *name, void (*fn)(char *arg))
+{
+    if (!name || !*name || !fn)
+        return -1;
+    if (strlen(name) >= DYN_CMD_NAME)
+        return -1;
+    for (int i = 0; i < DYN_CMD_MAX; i++) {
+        if (dyn_cmds[i].used && strcmp(dyn_cmds[i].name, name) == 0)
+            return -1;
+    }
+    for (int i = 0; i < DYN_CMD_MAX; i++) {
+        if (dyn_cmds[i].used)
+            continue;
+        strcpy(dyn_cmds[i].name, name);
+        dyn_cmds[i].fn = fn;
+        dyn_cmds[i].used = 1;
+        return 0;
+    }
+    return -1;
+}
+
+int shell_unregister_command(const char *name)
+{
+    if (!name)
+        return -1;
+    for (int i = 0; i < DYN_CMD_MAX; i++) {
+        if (dyn_cmds[i].used && strcmp(dyn_cmds[i].name, name) == 0) {
+            dyn_cmds[i].used = 0;
+            dyn_cmds[i].name[0] = '\0';
+            dyn_cmds[i].fn = 0;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static struct dyn_cmd *dyn_cmd_find(const char *name)
+{
+    for (int i = 0; i < DYN_CMD_MAX; i++) {
+        if (dyn_cmds[i].used && strcmp(dyn_cmds[i].name, name) == 0)
+            return &dyn_cmds[i];
+    }
+    return 0;
+}
 
 void shell_init(const boot_info_t *bi)
 {
@@ -63,6 +119,13 @@ static void cmd_help(void)
     kprintf("  blkread DEV LBA [COUNT]  hex-dump sectors of a block device\n");
     kprintf("  mkfs DEV   format a block device as QFS1 (persistent filesystem)\n");
     kprintf("  mount [DEV]  mount a QFS1 disk at /disk (auto-mounted at boot)\n");
+    kprintf("  insmod PATH  load an ELF64 kernel module\n");
+    kprintf("  rmmod NAME   unload a kernel module\n");
+    kprintf("  lsmod        list loaded kernel modules\n");
+    for (int i = 0; i < DYN_CMD_MAX; i++) {
+        if (dyn_cmds[i].used)
+            kprintf("  %s (module command)\n", dyn_cmds[i].name);
+    }
     kprintf("  run PATH [ARGS...]  run a program from the ramfs in ring 3\n");
     kprintf("  runuser    run /sbin/init from the ramfs in ring 3\n");
     kprintf("  runfault   run a ring-3 program that faults; only that process dies\n");
@@ -547,6 +610,22 @@ static void shell_exec(char *cmdline)
         cmd_mkfs(arg);
     } else if (strcmp(cmd, "mount") == 0) {
         cmd_mount(arg);
+    } else if (strcmp(cmd, "insmod") == 0) {
+        if (!*arg) {
+            kprintf("insmod: usage: insmod PATH\n");
+        } else if (module_load(arg) != 0) {
+            kprintf("insmod: %s: failed\n", arg);
+        }
+    } else if (strcmp(cmd, "rmmod") == 0) {
+        if (!*arg) {
+            kprintf("rmmod: usage: rmmod NAME\n");
+        } else if (module_unload(arg) != 0) {
+            kprintf("rmmod: %s: failed\n", arg);
+        }
+    } else if (strcmp(cmd, "lsmod") == 0) {
+        module_list();
+    } else if (dyn_cmd_find(cmd)) {
+        dyn_cmd_find(cmd)->fn(arg);
     } else if (strcmp(cmd, "run") == 0) {
         cmd_run(arg);
     } else if (strcmp(cmd, "runuser") == 0) {
