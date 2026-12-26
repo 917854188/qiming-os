@@ -635,6 +635,22 @@ All notable user-visible changes are recorded here. The format follows
   over a copy of the QFS1 disk and checks the controller/namespace boot
   lines, the QFS1 mount on `nvme0`, `lsblk`, `blkread nvme0 0`, a persisted
   file and a write/read-back round trip (six new checks).
+- Compressed embedded initrd (M5 slice 6.1): `tools/mkinitrd.py` now
+  compresses the QIR1 archive as a raw LZ4 block wrapped in a 12-byte
+  `QILZ` header (`u32 unpacked_len`, `u32 compressed_len`) and falls back
+  to plain `QIR1` when compression does not help; the packer round-trips
+  its own output before writing and prints the packed/original sizes.
+  `kernel/vfs.c` gains `lz4_block_decode()` (bounds-checked token,
+  literal and match decoding with overlapping match copies) and folds
+  the old parse loop into `initrd_parse()`; `vfs_init()` detects
+  `QILZ`, unpacks into a `kmalloc()` buffer (4 MiB cap), parses the QIR1
+  archive and frees the buffer. The default kernel image drops from
+  508044 to 200844 bytes (`build/initrd.img` 370049 -> 59846 bytes),
+  well under the bootloader's 512 KiB bounce-buffer limit and leaving
+  headroom for more drivers; the tiny config drops from 155788 to
+  143500 bytes (initrd 15426 -> 4105 bytes) and the ISO shrinks from
+  585728 to 282624 bytes. Boot output and ramfs contents are unchanged;
+  the suite still reports 229/228/227 checks.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,

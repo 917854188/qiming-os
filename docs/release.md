@@ -52,7 +52,7 @@ Options: `--out DIR` (default `build/release`), `--version VER` (default:
 | `qiming-os-<ver>.iso` | Bootable El Torito CD image (`-cdrom img.iso -boot d`) |
 | `qiming-os-<ver>.img` | Raw boot disk image (`-drive format=raw,file=img.img`) |
 | `qiming-os-<ver>-data.img` | 512 KiB QFS1 data disk mounted at `/disk` |
-| `qiming-os-<ver>-initrd.img` | QIR1 ramfs archive embedded in the kernel |
+| `qiming-os-<ver>-initrd.img` | QILZ-wrapped QIR1 ramfs archive (LZ4 block) embedded in the kernel |
 | `qiming-os-<ver>-kernel.bin` | Flat kernel binary (loaded by the boot chain) |
 | `qiming-os-<ver>.tar.gz` | Kernel source tarball |
 | `qiming-userland-<ver>.tar.gz` | Userland source tarball |
@@ -126,7 +126,7 @@ release. The regular CI workflow still builds and tests `main` on every push.
 Release tooling, the tag-driven workflow and the docs on this page are
 implemented (M4 slice 3.3), loadable kernel modules (slice 3.4:
 `insmod`/`rmmod`/`lsmod` with an ELF64 loader and `/lib/modules/hello.ko`)
-are in tree, and M5 slices 5.0/5.1/5.2/5.3/5.4/5.5/5.6/5.7/5.8/5.9/5.10/6.0 add PCI/e1000/e1000e
+are in tree, and M5 slices 5.0/5.1/5.2/5.3/5.4/5.5/5.6/5.7/5.8/5.9/5.10/6.0/6.1 add PCI/e1000/e1000e
 and RTL8139 IPv4 networking, an AHCI SATA block driver (`ahci0`), an NVMe
 block driver (`nvme0`), a USB
 mass-storage driver (`usb0`), the AF_INET
@@ -134,7 +134,8 @@ socket layer (UDP, TCP client and TCP server
 sockets), DNS/host-name resolution, `wget`, multi-user permissions
 (uid/gid, file modes, `chmod`/`chown`, setuid `su`), a USB UHCI host
 controller with hub/device enumeration and a HID boot keyboard (`lsusb`),
-and a Bluetooth host stack (HCI, L2CAP, SDP, RFCOMM) over a virtual HCI
-controller with USB HCI transport hooks. A real signed
+a Bluetooth host stack (HCI, L2CAP, SDP, RFCOMM) over a virtual HCI
+controller with USB HCI transport hooks, and an LZ4-compressed embedded
+initrd (`QILZ`). A real signed
 `v0.1.0` release (tag,
 changelog section, optional GPG key) has not been published yet.

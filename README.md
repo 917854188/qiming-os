@@ -114,12 +114,17 @@ the Makefile, merged by `tools/mkinitrd.py`); see
 [distro/minimal/README.md](distro/minimal/README.md) for the outputs and how
 to fork it.
 
+`tools/mkinitrd.py` packs the ramfs as a QIR1 archive and stores it as an
+LZ4 block behind a `QILZ` header (`kernel/vfs.c` unpacks it at boot), which
+keeps the default kernel image around 196 KiB despite the embedded 38-file
+initrd.
+
 `make defconfig` writes a default `.config`, `make menuconfig` toggles the
 five `Kconfig` symbols (`USERLAND`, `DEMO_REPO`, `EMBEDDED_TESTS`, `DEV`,
 `QFS`), `make oldconfig` keeps answers and adds new symbols, and
 `make mrproper` removes `.config` plus the build directory. With no
 `.config` every symbol takes its default (the full build); turning all five
-off gives a tiny build with a 6-file initrd and a ~150 KB kernel that boots
+off gives a tiny build with a 6-file initrd and a ~140 KB kernel that boots
 to the kernel shell. See [docs/kconfig.md](docs/kconfig.md).
 
 The example loadable kernel module is packed as `/lib/modules/hello.ko`.

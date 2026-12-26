@@ -242,7 +242,10 @@ disk. Slice 5.10 adds the Intel 82574L (`e1000e`) NIC alongside the e1000
 driver and a sixth QEMU session with `-device e1000e`. Slice 6.0 adds an
 NVMe controller driver (`kernel/nvme.c`, block device `nvme0`, admin and
 I/O queues, NVM Read/Write/Flush) and a seventh QEMU session with `-device
-nvme -device nvme-ns`. The suite passes 229/228/227 checks at
+nvme -device nvme-ns`. Slice 6.1 compresses the embedded initrd with an
+LZ4 block (`QILZ`, decoded by `vfs_init()`), cutting the default kernel
+image from 508044 to 200844 bytes and leaving headroom inside the
+bootloader's 512 KiB bounce limit. The suite passes 229/228/227 checks at
 2048M/1536M/1024M (initrd 38 files, 15 without userland, 6 tiny; minimal
 distro 32 files).
 
@@ -258,6 +261,10 @@ distro 32 files).
 - NVMe controller: `kernel/nvme.c`, admin queue + `Identify`, 8-entry I/O
   queues, NVM Read/Write/Flush, block device `nvme0`, QFS1 on an NVMe disk
   and a seventh QEMU session (**done, slice 6.0**).
+- Compressed embedded initrd: `tools/mkinitrd.py` LZ4-compresses the QIR1
+  archive behind a `QILZ` header; `vfs_init()` unpacks it with
+  `lz4_block_decode()` (default kernel 508044 -> 200844 bytes, initrd
+  370049 -> 59846 bytes, tiny kernel 143500 bytes) (**done, slice 6.1**).
 - TCP server sockets: `listen`/`accept`, the `tcpserv` echo server and a
   QEMU host port forward test (**done, slice 5.3**).
 - Host name resolution: `/etc/hosts`, UDP DNS A queries via the DHCP DNS

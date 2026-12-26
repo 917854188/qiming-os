@@ -14,10 +14,18 @@
  *   header: "QIR1" (4 bytes), u32 version (= 1), u32 entry_count
  *   entry : u32 name_len, u32 data_len, name (no leading '/'), data
  *
+ * The archive may also be wrapped in an LZ4 block to keep the kernel image
+ * below the bootloader limit:
+ *
+ *   header: "QILZ" (4 bytes), u32 unpacked_len, u32 compressed_len
+ *   body  : LZ4 block that expands to the QIR1 archive above
+ *
  * Directories are implicit in the entry names (e.g. "sbin/init").
  */
 
-#define INITRD_MAGIC 0x31524951u /* "QIR1" in memory (little-endian) */
+#define INITRD_MAGIC 0x31524951u        /* "QIR1" in memory (little-endian) */
+#define INITRD_PACKED_MAGIC 0x5A4C4951u /* "QILZ" in memory (little-endian) */
+#define INITRD_UNPACKED_MAX (4u * 1024 * 1024)
 #define VFS_MAX_FILES 64
 #define VFS_FILE_MAX  (64 * 1024)
 
@@ -138,18 +146,65 @@ static struct vfs_node *resolve_parent_from(struct vfs_node *base, const char *p
     }
 }
 
-bool vfs_init(void)
+/* Decode an LZ4 block (no frame, no checksum) into out. Returns 0 on success. */
+static int lz4_block_decode(const u8 *in, u64 in_len, u8 *out, u64 out_len)
 {
-    memset(&root, 0, sizeof(root));
-    root.type = VFS_TYPE_DIR;
-    file_count = 0;
-    bytes_total = 0;
+    u64 ip = 0, op = 0;
 
-    const u8 *p = initrd_start;
-    u64 len = (u64)(initrd_end - initrd_start);
-    if (len < 12 || rd32(p) != INITRD_MAGIC || rd32(p + 4) != 1)
-        return false;
+    while (ip < in_len) {
+        u8 token = in[ip++];
+        u64 lit = token >> 4;
 
+        if (lit == 15) {
+            u8 b;
+            do {
+                if (ip >= in_len)
+                    return -1;
+                b = in[ip++];
+                lit += b;
+                if (lit > out_len - op)
+                    return -1;
+            } while (b == 255);
+        }
+        if (lit > in_len - ip || lit > out_len - op)
+            return -1;
+        memcpy(out + op, in + ip, lit);
+        ip += lit;
+        op += lit;
+        if (ip >= in_len)
+            break;
+        if (in_len - ip < 2)
+            return -1;
+
+        u64 off = (u64)in[ip] | ((u64)in[ip + 1] << 8);
+        ip += 2;
+        if (off == 0 || off > op)
+            return -1;
+
+        u64 mlen = (u64)(token & 15) + 4;
+        if ((token & 15) == 15) {
+            u8 b;
+            do {
+                if (ip >= in_len)
+                    return -1;
+                b = in[ip++];
+                mlen += b;
+                if (mlen > out_len - op)
+                    return -1;
+            } while (b == 255);
+        }
+        if (mlen > out_len - op)
+            return -1;
+        for (u64 k = 0; k < mlen; k++) {
+            out[op] = out[op - off];
+            op++;
+        }
+    }
+    return op == out_len ? 0 : -1;
+}
+
+static bool initrd_parse(const u8 *p, u64 len)
+{
     u32 count = rd32(p + 8);
     u64 off = 12;
     for (u32 i = 0; i < count; i++) {
@@ -211,6 +266,44 @@ bool vfs_init(void)
         off += sz;
     }
     return true;
+}
+
+bool vfs_init(void)
+{
+    memset(&root, 0, sizeof(root));
+    root.type = VFS_TYPE_DIR;
+    file_count = 0;
+    bytes_total = 0;
+
+    const u8 *p = initrd_start;
+    u64 len = (u64)(initrd_end - initrd_start);
+    u8 *unpacked = NULL;
+
+    if (len >= 12 && rd32(p) == INITRD_PACKED_MAGIC) {
+        u32 raw_len = rd32(p + 4);
+        u32 comp_len = rd32(p + 8);
+        if (raw_len == 0 || raw_len > INITRD_UNPACKED_MAX ||
+            (u64)comp_len + 12 > len)
+            return false;
+        unpacked = (u8 *)kmalloc(raw_len);
+        if (!unpacked)
+            return false;
+        if (lz4_block_decode(p + 12, comp_len, unpacked, raw_len) != 0) {
+            kfree(unpacked);
+            return false;
+        }
+        p = unpacked;
+        len = raw_len;
+    }
+    if (len < 12 || rd32(p) != INITRD_MAGIC || rd32(p + 4) != 1) {
+        if (unpacked)
+            kfree(unpacked);
+        return false;
+    }
+    bool ok = initrd_parse(p, len);
+    if (unpacked)
+        kfree(unpacked);
+    return ok;
 }
 
 struct vfs_node *vfs_lookup_from(struct vfs_node *base, const char *path)

@@ -96,6 +96,7 @@ reimplement it.
   PCI networking (e1000, e1000e and RTL8139), an AHCI SATA block driver, an NVMe block driver, USB mass storage, an AF_INET socket layer (UDP, TCP client and server),
   DNS resolution, `wget`, multi-user permissions (uid/gid, file modes,
   setuid `su`), a USB UHCI host controller with HID keyboard and a Bluetooth
-  host stack (HCI, L2CAP, SDP, RFCOMM) with a virtual HCI controller
-  (all implemented; the first tag **v0.1.0** is pending).
+  host stack (HCI, L2CAP, SDP, RFCOMM) with a virtual HCI controller, and
+  an LZ4-compressed embedded initrd (all implemented; the first tag
+  **v0.1.0** is pending).
 - Later: GATT, real Bluetooth hardware, SMP, portability, LTS branches.

@@ -59,6 +59,12 @@ read the CD through INT 13h. Instead:
 A raw disk boot is unchanged (stage1 reads stage2 from LBA 1..40, clears the
 marker, and stage2 reads the kernel from LBA 64/65 via INT 13h).
 
+The kernel body is limited to `KERNEL_MAX_SECS` (1024 sectors, 512 KiB) by
+the `0x10000` bounce buffer; the default image is ~196 KiB because the
+embedded initrd is LZ4-compressed (`QILZ`, unpacked by `vfs_init()`). A
+larger kernel would need chunked loading to high memory or a bigger bounce
+window.
+
 ## Stage 1 (loaded by BIOS at `0000:7C00`)
 
 - Preserves the BIOS boot drive (`DL`) and probes INT 13h with a one-sector
