@@ -513,6 +513,31 @@ All notable user-visible changes are recorded here. The format follows
   new checks; the suite reports 199/198/197 checks at 2048M/1536M/1024M.
   The initrd is unchanged (38 files, 15 without userland, 6 tiny; minimal
   distro 32 files).
+- Bluetooth host stack and virtual HCI controller (M5 slice 5.6): new
+  `kernel/bt.c`/`bt.h` implement a Bluetooth host stack over a transport
+  interface (`bt_register_transport` with send and pump callbacks,
+  `bt_rx_hci` for inbound events and ACL data): HCI command/event handling
+  (reset, read local version, read buffer size, set event mask, write scan
+  enable; command/event flow control), L2CAP (fixed signalling channel
+  0x0001 with connection request/response, configuration and
+  disconnection; dynamic channels 0x0040+; up to 6 channels, 1024-byte PDU,
+  segmentation and re-assembly, `bt_l2_send`), an SDP client and server
+  (service search and attribute request encoding/parsing) and RFCOMM
+  (SABM/UA/DM, multiplexer DLCI 0 and DLCI 2 for channel 1, MSC, UIH data
+  frames, `bt_rfcomm_write`); `bt_init` registers a virtual HCI controller
+  with a simulated peer (BD_ADDR `02:51:49:00:00:01`, Serial Port service
+  0x1101 at record handle 0x00010000 named `QimingOS RFCOMM`, RFCOMM
+  echo), `bt_poll` drains the receive path; `usb.c` detects USB Bluetooth
+  primary controllers (class `E0/01/01`), records the interrupt-IN and
+  bulk IN/OUT endpoints and registers the "USB HCI" transport
+  (`usb_bt_send`/`usb_bt_pump`); boot prints `[ ok ] bt: virtual HCI
+  controller, BD_ADDR 02:51:49:00:00:01, HCI 0x0c, LMP 0x0c, manufacturer
+  0x0051` and the shell commands `bt`, `btsdp` and `btrfcomm` report the
+  stack, run an SDP service search and echo `hello-bt` over an RFCOMM
+  channel; `scripts/test.py` checks the boot line and the three commands
+  (four new checks); the suite reports 203/202/201 checks at
+  2048M/1536M/1024M (the initrd is unchanged: 38 files, 15 without
+  userland, 6 tiny; minimal distro 32 files).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -583,9 +608,16 @@ All notable user-visible changes are recorded here. The format follows
   (exit 0); USB is checked at boot (`[ ok ] usb: UHCI at 00:01.2` with
   `2 port(s), 3 device(s)`, `QEMU USB Keyboard`, `QEMU USB Hub` and
   `QEMU USB Mouse`) and with `lsusb` (`0627:0001`, `QEMU USB Keyboard`,
-  `QEMU USB Mouse`, `[03/01/01]`, `[03/01/02]`);
-  defaults to `-m 2048M` (199 checks; `QEMU_MEM=1536M` gives 198,
-  `QEMU_MEM=1024M` gives 197), and CI runs the 2048M and 1536M matrices.
+  `QEMU USB Mouse`, `[03/01/01]`, `[03/01/02]`); Bluetooth is checked at
+  boot (`[ ok ] bt: virtual HCI controller, BD_ADDR
+  02:51:49:00:00:01, HCI 0x0c, LMP 0x0c, manufacturer 0x0051`) and through
+  the shell commands `bt` (`bt: transport virtual HCI, state up`,
+  `bt: bd_addr 02:51:49:00:00:01`, `bt: l2cap: 6 channel(s)`), `btsdp`
+  (`bt: sdp: service 0x00010000 "QimingOS RFCOMM"`, `bt: sdp: ok (1
+  service(s) found)`) and `btrfcomm` (`bt: rfcomm: DLCI 2 (channel 1) up`,
+  `bt: rfcomm: echoed "hello-bt" (8 bytes)`);
+  defaults to `-m 2048M` (203 checks; `QEMU_MEM=1536M` gives 202,
+  `QEMU_MEM=1024M` gives 201), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
   `/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`,

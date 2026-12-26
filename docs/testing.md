@@ -190,6 +190,15 @@ usb-kbd -device usb-mouse`, the boot log must show `[ ok ] usb: UHCI at
 00:01.2` with `2 port(s), 3 device(s)` plus `QEMU USB Keyboard`, `QEMU USB
 Hub` and `QEMU USB Mouse`, and `lsusb` must list `0627:0001`, `QEMU USB
 Keyboard`, `QEMU USB Mouse`, `[03/01/01]` and `[03/01/02]`.
+Bluetooth is checked over the virtual HCI controller: the boot log must
+show `[ ok ] bt: virtual HCI controller, BD_ADDR 02:51:49:00:00:01, HCI 0x0c,
+LMP 0x0c, manufacturer 0x0051`; `bt` prints `bt: transport virtual HCI,
+state up`, `bt: bd_addr 02:51:49:00:00:01`, `bt: l2cap: 6 channel(s), 0 open`
+and the registered `Serial Port (0x1101)` service; `btsdp` opens PSM 0x0001,
+finds one record and decodes `bt: sdp: service 0x00010000 "QimingOS RFCOMM"`
+(`bt: sdp: ok (1 service(s) found)`); `btrfcomm` opens PSM 0x0003, brings up
+DLCI 0 and DLCI 2 and echoes `hello-bt` (`bt: rfcomm: echoed "hello-bt"
+(8 bytes)`).
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -213,11 +222,11 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 199 checks (with the userland checkout; the kernel-only build
+reports 203 checks (with the userland checkout; the kernel-only build
 without it is not part of the automated matrix). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(198 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (197 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(202 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (201 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with

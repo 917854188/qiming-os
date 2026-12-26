@@ -25,6 +25,7 @@
 #include "shell.h"
 #include "net.h"
 #include "usb.h"
+#include "bt.h"
 
 static void print_banner(void)
 {
@@ -115,6 +116,9 @@ void kernel_main(boot_info_t *bi)
 
     /* 6b. USB host controller, device enumeration and the HID keyboard. */
     usb_init();
+
+    /* 6c. Bluetooth host stack (HCI, L2CAP, SDP, RFCOMM). */
+    bt_init();
 
     /* Start /sbin/init from the ramfs as the first user process.  Wait for
      * it to exit before creating the shell thread so the boot log order is

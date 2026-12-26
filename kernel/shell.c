@@ -21,6 +21,7 @@
 #include "pci.h"
 #include "net.h"
 #include "usb.h"
+#include "bt.h"
 
 #define LINE_MAX 128
 #define DYN_CMD_MAX 8
@@ -127,6 +128,9 @@ static void cmd_help(void)
     kprintf("  lsmod        list loaded kernel modules\n");
     kprintf("  lspci        list PCI devices\n");
     kprintf("  lsusb        list USB devices\n");
+    kprintf("  bt           show the Bluetooth controller state\n");
+    kprintf("  btsdp        run an SDP service search over the virtual controller\n");
+    kprintf("  btrfcomm     open an RFCOMM channel and echo a test frame\n");
     kprintf("  net          show the e1000 NIC, MAC address and IPv4 configuration\n");
     kprintf("  dhcp         configure IPv4 on the e1000 NIC with DHCP\n");
     kprintf("  ping IP [COUNT]  send ICMP echo requests\n");
@@ -331,6 +335,21 @@ static void cmd_lspci(void)
 static void cmd_lsusb(void)
 {
     usb_list();
+}
+
+static void cmd_bt(void)
+{
+    bt_cmd_status();
+}
+
+static void cmd_btsdp(void)
+{
+    bt_cmd_sdp();
+}
+
+static void cmd_btrfcomm(void)
+{
+    bt_cmd_rfcomm();
 }
 
 static void cmd_net(void)
@@ -645,6 +664,12 @@ static void shell_exec(char *cmdline)
         cmd_lspci();
     } else if (strcmp(cmd, "lsusb") == 0) {
         cmd_lsusb();
+    } else if (strcmp(cmd, "bt") == 0) {
+        cmd_bt();
+    } else if (strcmp(cmd, "btsdp") == 0) {
+        cmd_btsdp();
+    } else if (strcmp(cmd, "btrfcomm") == 0) {
+        cmd_btrfcomm();
     } else if (strcmp(cmd, "net") == 0) {
         cmd_net();
     } else if (strcmp(cmd, "dhcp") == 0) {

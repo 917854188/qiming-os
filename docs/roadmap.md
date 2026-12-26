@@ -226,8 +226,11 @@ program bits, syscalls 42..47 `getuid`/`getgid`/`setuid`/`setgid`/`chmod`/
 driver (`kernel/usb.c`: PIIX3 `8086:7020`, control and interrupt transfers,
 device addresses, hub support and a HID boot keyboard, `usb_poll` on the
 PIT tick, the `lsusb` shell command and QEMU `-usb -device usb-kbd -device
-usb-mouse` tests). The suite passes 199/198/197 checks at
-2048M/1536M/1024M (initrd 38 files, 15 without userland, 6 tiny; minimal
+usb-mouse` tests). Slice 5.6 adds a Bluetooth host stack (`kernel/bt.c`:
+HCI, L2CAP, SDP client/server and RFCOMM, a virtual HCI controller with a
+simulated SDP/RFCOMM peer, USB HCI transport hooks in `usb.c`, and the
+`bt`/`btsdp`/`btrfcomm` shell commands). The suite passes 203/202/201 checks
+at 2048M/1536M/1024M (initrd 38 files, 15 without userland, 6 tiny; minimal
 distro 32 files).
 
 - Networking: e1000 driver, ARP/IPv4/ICMP/DHCP (**done, slice 5.0**);
@@ -248,7 +251,8 @@ distro 32 files).
 - USB: UHCI host controller, device/hub enumeration, HID boot keyboard and
   the `lsusb` shell command (**done, slice 5.5**; remaining: more transfer
   types, hubs beyond depth 2).
-- Bluetooth stack (HCI transport, L2CAP, SDP, RFCOMM, GATT) — planned for
-  a later milestone after these M5 items.
+- Bluetooth host stack: HCI, L2CAP, SDP client/server, RFCOMM, virtual HCI
+  controller and USB HCI transport hooks (**done, slice 5.6**; remaining:
+  GATT and real Bluetooth hardware validation).
 - Portability: factor `arch/x86_64` cleanly, explore riscv64/arm64; LTS
   branch `v0.1-stable` backports.

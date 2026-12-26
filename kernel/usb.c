@@ -8,6 +8,7 @@
 #include "input.h"
 #include "printf.h"
 #include "string.h"
+#include "bt.h"
 
 /*
  * Intel PIIX3 UHCI (8086:7020) host controller, USB enumeration and a HID
@@ -78,6 +79,11 @@
 #define USB_DATA_BUF     (USB_DATA_TD0 + USB_TD_COUNT * 32) /* 1568 */
 #define USB_BUF_SIZE     512
 #define USB_DATA_HID     (USB_DATA_BUF + USB_BUF_SIZE)      /* 2080 */
+#define USB_DATA_BT_EVT  (USB_DATA_HID + 8)                 /* 2088 */
+#define USB_DATA_BT_IN   (USB_DATA_BT_EVT + 32)             /* 2120 */
+#define USB_DATA_BT_OUT  (USB_DATA_BT_IN + 512)             /* 2632 */
+#define USB_BT_EVT_MAX   32
+#define USB_BT_BULK_MAX  512
 
 struct uhci_qh {
     volatile u32 horiz;
@@ -114,6 +120,14 @@ struct usb_device {
     u8 ep_in_interval;
     u16 ep_out_max;
     u8 ep_out_interval;
+    u8 if_num;
+    int ep0_max;
+    u8 ep_evt;
+    u16 ep_evt_max;
+    u8 ep_bulk_in;
+    u16 ep_bulk_in_max;
+    u8 ep_bulk_out;
+    u16 ep_bulk_out_max;
     char product_name[48];
 };
 
@@ -129,6 +143,11 @@ static int g_next_addr = 1;
 static int g_kbd_dev = -1;
 static int g_kbd_toggle;
 static u8 g_prev_keys[6];
+static int g_bt_dev = -1;
+static int g_bt_evt_toggle;
+static int g_bt_in_toggle;
+static int g_bt_out_toggle;
+static void usb_bt_attach(struct usb_device *d, int idx);
 
 static struct uhci_qh *qh_ctrl(void)
 {
@@ -290,6 +309,145 @@ static int usb_control(int addr, int ep0_max, int low_speed, u8 bm,
     return -1;
 }
 
+static u8 *usb_bt_evt_buf(void)
+{
+    return g_data + USB_DATA_BT_EVT;
+}
+
+static u8 *usb_bt_in_buf(void)
+{
+    return g_data + USB_DATA_BT_IN;
+}
+
+static u8 *usb_bt_out_buf(void)
+{
+    return g_data + USB_DATA_BT_OUT;
+}
+
+/* Single bulk/interrupt transfer on the control queue head.  Returns the
+ * number of bytes received for IN, 0 for OUT, or -1 on a bus error/timeout. */
+static int usb_bt_xfer(int in, u8 ep, u8 *buf, u16 len, int *toggle)
+{
+    if (g_bt_dev < 0 || !g_ready)
+        return -1;
+    struct usb_device *d = &g_devs[g_bt_dev];
+    struct uhci_qh *qc = qh_ctrl();
+    struct uhci_td *td = td_at(0);
+    td_prepare(td, QH_TERM, in ? TD_PID_IN : TD_PID_OUT, (u8)d->addr,
+               (u8)(ep & 0x0F), *toggle, d->low_speed, dma_phys(buf), len, 1);
+    __asm__ volatile("" ::: "memory");
+    qc->vert = dma_phys(td);
+    __asm__ volatile("" ::: "memory");
+    u64 deadline = pit_uptime_ms() + 40;
+    int got = 0;
+    int err = 0;
+    for (;;) {
+        u32 st = td->status;
+        if (!(st & TD_ACTIVE)) {
+            if (st & TD_NAK) {
+                got = 0;
+            } else if (st & TD_ERR) {
+                err = 1;
+            } else {
+                got = (int)((st & 0x7FFu) + 1u) & 0x7FF;
+                if (got > (int)len)
+                    got = (int)len;
+                if (got > 0)
+                    *toggle ^= 1;
+            }
+            break;
+        }
+        if (pit_uptime_ms() >= deadline) {
+            err = 1;
+            break;
+        }
+        __asm__ volatile("pause");
+    }
+    qc->vert = QH_TERM;
+    __asm__ volatile("" ::: "memory");
+    if (err)
+        return -1;
+    return in ? got : 0;
+}
+
+/* USB HCI transport: commands over the control endpoint, ACL data over the
+ * bulk endpoints and events over the interrupt IN endpoint. */
+static int usb_bt_send(const u8 *pkt, u16 len)
+{
+    if (g_bt_dev < 0 || !g_ready || len < 2)
+        return -1;
+    struct usb_device *d = &g_devs[g_bt_dev];
+    if (pkt[0] == 0x01) {
+        if ((u16)(len - 1) > 256)
+            return -1;
+        u8 *out = usb_bt_out_buf();
+        memcpy(out, pkt + 1, (size_t)(len - 1));
+        int r = usb_control(d->addr, d->ep0_max, d->low_speed, 0x20, 0x00,
+                            0, (u16)d->if_num, out, (u16)(len - 1), 0);
+        return r < 0 ? -1 : 0;
+    }
+    if (pkt[0] == 0x02) {
+        if ((u16)(len - 1) > USB_BT_BULK_MAX)
+            return -1;
+        u8 *out = usb_bt_out_buf();
+        memcpy(out, pkt + 1, (size_t)(len - 1));
+        return usb_bt_xfer(0, d->ep_bulk_out, out, (u16)(len - 1),
+                           &g_bt_out_toggle) < 0 ? -1 : 0;
+    }
+    return -1;
+}
+
+static int usb_bt_pump(void)
+{
+    if (g_bt_dev < 0 || !g_ready)
+        return -1;
+    struct usb_device *d = &g_devs[g_bt_dev];
+    u8 pkt[USB_BT_BULK_MAX + 1];
+    if (d->ep_evt) {
+        u8 *buf = usb_bt_evt_buf();
+        u16 elen = d->ep_evt_max ? d->ep_evt_max : 16;
+        if (elen > USB_BT_EVT_MAX)
+            elen = USB_BT_EVT_MAX;
+        int n = usb_bt_xfer(1, d->ep_evt, buf, elen, &g_bt_evt_toggle);
+        if (n >= 2) {
+            pkt[0] = 0x04;
+            memcpy(pkt + 1, buf, (size_t)n);
+            bt_rx_hci(pkt, (u16)(n + 1));
+        }
+    }
+    if (d->ep_bulk_in) {
+        u8 *buf = usb_bt_in_buf();
+        int n = usb_bt_xfer(1, d->ep_bulk_in, buf, USB_BT_BULK_MAX,
+                            &g_bt_in_toggle);
+        if (n >= 2) {
+            pkt[0] = 0x02;
+            memcpy(pkt + 1, buf, (size_t)n);
+            bt_rx_hci(pkt, (u16)(n + 1));
+        }
+    }
+    return 0;
+}
+
+static const struct bt_transport g_bt_transport = {
+    "USB HCI",
+    usb_bt_send,
+    usb_bt_pump,
+};
+
+static void usb_bt_attach(struct usb_device *d, int idx)
+{
+    if (g_bt_dev >= 0)
+        return;
+    g_bt_dev = idx;
+    g_bt_evt_toggle = 0;
+    g_bt_in_toggle = 0;
+    g_bt_out_toggle = 0;
+    bt_register_transport(&g_bt_transport);
+    kprintf("[ ok ] usb: Bluetooth HCI at addr %d (interface %u, evt 0x%02x, "
+            "bulk 0x%02x/0x%02x)\n",
+            d->addr, d->if_num, d->ep_evt, d->ep_bulk_in, d->ep_bulk_out);
+}
+
 static int usb_get_string(int addr, int ep0_max, int low_speed, u8 index,
                           char *out, size_t cap)
 {
@@ -369,6 +527,9 @@ static int usb_enumerate(const char *loc, int addr, int low_speed, int depth)
     u8 if_class = 0, if_sub = 0, if_proto = 0;
     u8 ep_in = 0, ep_out = 0, ep_in_interval = 0, ep_out_interval = 0;
     u16 ep_in_max = 0, ep_out_max = 0;
+    u8 if_num = 0;
+    u8 ep_evt = 0, ep_bulk_in = 0, ep_bulk_out = 0;
+    u16 ep_evt_max = 0, ep_bulk_in_max = 0, ep_bulk_out_max = 0;
     int have_if = 0;
     u8 cfg_value = 1;
     int off = 0;
@@ -382,6 +543,7 @@ static int usb_enumerate(const char *loc, int addr, int low_speed, int depth)
         } else if (dtype == 4 && dlen >= 9) {
             if (!have_if) {
                 have_if = 1;
+                if_num = desc[off + 2];
                 if_class = desc[off + 5];
                 if_sub = desc[off + 6];
                 if_proto = desc[off + 7];
@@ -392,16 +554,30 @@ static int usb_enumerate(const char *loc, int addr, int low_speed, int depth)
             u16 mp = (u16)(desc[off + 4] | (desc[off + 5] << 8));
             if (mp & 0x7FF)
                 mp &= 0x7FF;
+            u8 etype = (u8)(attr & 3);
             if (ea & 0x80) {
+                if (etype == 3 && ep_evt == 0) {
+                    ep_evt = ea;
+                    ep_evt_max = mp;
+                } else if (etype == 2 && ep_bulk_in == 0) {
+                    ep_bulk_in = ea;
+                    ep_bulk_in_max = mp;
+                }
                 if ((attr & 3) == 3 || ep_in == 0) {
                     ep_in = ea;
                     ep_in_max = mp;
                     ep_in_interval = desc[off + 6];
                 }
-            } else if (ep_out == 0) {
-                ep_out = ea;
-                ep_out_max = mp;
-                ep_out_interval = desc[off + 6];
+            } else {
+                if (etype == 2 && ep_bulk_out == 0) {
+                    ep_bulk_out = ea;
+                    ep_bulk_out_max = mp;
+                }
+                if (ep_out == 0) {
+                    ep_out = ea;
+                    ep_out_max = mp;
+                    ep_out_interval = desc[off + 6];
+                }
             }
         }
         off += dlen;
@@ -443,6 +619,14 @@ static int usb_enumerate(const char *loc, int addr, int low_speed, int depth)
     d->ep_in_interval = ep_in_interval;
     d->ep_out_max = ep_out_max;
     d->ep_out_interval = ep_out_interval;
+    d->if_num = if_num;
+    d->ep0_max = ep0;
+    d->ep_evt = ep_evt;
+    d->ep_evt_max = ep_evt_max;
+    d->ep_bulk_in = ep_bulk_in;
+    d->ep_bulk_in_max = ep_bulk_in_max;
+    d->ep_bulk_out = ep_bulk_out;
+    d->ep_bulk_out_max = ep_bulk_out_max;
     strncpy(d->product_name, product, sizeof(d->product_name) - 1);
     d->product_name[sizeof(d->product_name) - 1] = '\0';
     int idx = g_dev_count++;
@@ -450,6 +634,10 @@ static int usb_enumerate(const char *loc, int addr, int low_speed, int depth)
     kprintf("[ ok ] usb: %s addr %d %04x:%04x %s [%02x/%02x/%02x]\n",
             d->loc, addr, vendor, prod, d->product_name, if_class, if_sub,
             if_proto);
+
+    if ((dev_class == 0xE0 && dev_sub == 0x01 && dev_proto == 0x01) ||
+        (if_class == 0xE0 && if_sub == 0x01 && if_proto == 0x01))
+        usb_bt_attach(d, idx);
 
     if (if_class == 9) {
         d->is_hub = 1;
@@ -550,6 +738,7 @@ void usb_init(void)
     g_ports = 0;
     g_dev_count = 0;
     g_kbd_dev = -1;
+    g_bt_dev = -1;
 
     if (pci_find(UHCI_VENDOR, UHCI_DEVICE, &g_bus, &g_dev, &g_fn) != 0) {
         kprintf("[ ok ] usb: no UHCI controller found\n");

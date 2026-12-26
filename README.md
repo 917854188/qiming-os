@@ -40,7 +40,9 @@ kernel and its distributions follow.
   that accepts host names, multi-user permissions (12-bit file modes,
   owner/group/other checks, `chmod`/`chown`, setuid/setgid programs,
   `/etc/passwd`, `id`, `su`), a USB UHCI host controller with device
-  enumeration, hub support and a HID boot keyboard (`lsusb`), and userland
+  enumeration, hub support and a HID boot keyboard (`lsusb`), a Bluetooth
+  host stack (HCI, L2CAP, SDP, RFCOMM) over a virtual controller with a USB
+  HCI transport hook (`bt`, `btsdp`, `btrfcomm`), and userland
   programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
@@ -59,7 +61,8 @@ kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
             ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO),
             PCI/e1000 networking (pci.c, net.c), DNS resolver (dns.c), socket layer (sock.c),
-            USB UHCI host controller and HID keyboard (usb.c),
+            USB UHCI host controller and HID keyboard (usb.c), Bluetooth host
+            stack (bt.c),
             loadable kernel modules (module.c, modules/hello.c), SYSCALL
             entry, self-tests
 user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
@@ -116,7 +119,7 @@ five `Kconfig` symbols (`USERLAND`, `DEMO_REPO`, `EMBEDDED_TESTS`, `DEV`,
 `QFS`), `make oldconfig` keeps answers and adds new symbols, and
 `make mrproper` removes `.config` plus the build directory. With no
 `.config` every symbol takes its default (the full build); turning all five
-off gives a tiny build with a 6-file initrd and a ~120 KB kernel that boots
+off gives a tiny build with a 6-file initrd and a ~140 KB kernel that boots
 to the kernel shell. See [docs/kconfig.md](docs/kconfig.md).
 
 The example loadable kernel module is packed as `/lib/modules/hello.ko`.
@@ -161,6 +164,17 @@ device/configuration descriptors and strings, and the first HID boot
 keyboard gets an interrupt-IN transfer descriptor; key presses are
 translated to ASCII and fed into the same input ring as the PS/2
 keyboard. The controller is polled from the timer tick (`usb_poll`).
+
+Bluetooth: `kernel/bt.c` implements a host stack over a transport interface
+(`bt_register_transport`): HCI command/event transport, L2CAP (signalling
+and dynamic channels), an SDP client/server and RFCOMM (multiplexer and
+DLCI channels). QEMU has no emulated Bluetooth radio, so `bt_init` registers
+a virtual controller with a simulated peer (BD_ADDR `02:51:49:00:00:01`,
+an SDP Serial Port service and an RFCOMM echo); `bt`, `btsdp` and
+`btrfcomm` exercise the stack from the kernel shell. `usb.c` recognises a
+USB Bluetooth primary controller (class `E0/01/01`), registers a `USB HCI`
+transport and drives its control/interrupt/bulk endpoints, but no such
+device is available in QEMU to test against.
 
 `build/data.img` is a 512 KiB QFS1 filesystem attached as the second IDE disk
 (`ata1`) and mounted at `/disk` at boot. The kernel shell's `mkfs [DEV]` and

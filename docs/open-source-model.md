@@ -95,6 +95,7 @@ reimplement it.
   tag-driven workflow), `qiming-distro-minimal` example, loadable modules,
   PCI/e1000 networking, an AF_INET socket layer (UDP, TCP client and server),
   DNS resolution, `wget`, multi-user permissions (uid/gid, file modes,
-  setuid `su`) and a USB UHCI host controller with HID keyboard
+  setuid `su`), a USB UHCI host controller with HID keyboard and a Bluetooth
+  host stack (HCI, L2CAP, SDP, RFCOMM) with a virtual HCI controller
   (all implemented; the first tag **v0.1.0** is pending).
-- Later: a Bluetooth stack, SMP, portability, LTS branches.
+- Later: GATT, real Bluetooth hardware, SMP, portability, LTS branches.

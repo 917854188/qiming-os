@@ -262,6 +262,9 @@ def main():
               boot)
         check("usb: HID keyboard and mouse identified behind the root hub",
               "QEMU USB Keyboard" in boot and "QEMU USB Mouse" in boot, boot)
+        check("bt: Bluetooth controller initialised over the virtual HCI",
+              "[ ok ] bt: virtual HCI controller, BD_ADDR 02:51:49:00:00:01, "
+              "HCI 0x0c, LMP 0x0c, manufacturer 0x0051" in boot, boot)
         check("interrupts / scheduler initialised", "[ ok ] scheduler" in boot)
         check("paging: physmap extended beyond boot window",
               "physmap covers" in boot and "high at 0x" in boot, boot)
@@ -345,6 +348,25 @@ def main():
               "0627:0001" in out and "QEMU USB Keyboard" in out
               and "QEMU USB Mouse" in out and "[03/01/01]" in out
               and "[03/01/02]" in out, out)
+
+        out = s.command("bt")
+        check("bt: controller, L2CAP and service status",
+              "bt: transport virtual HCI, state up" in out
+              and "bt: bd_addr 02:51:49:00:00:01" in out
+              and "bt: l2cap: 6 channel(s), 0 open, max pdu 1024" in out
+              and "Serial Port (0x1101)" in out, out)
+
+        out = s.command("btsdp", timeout=15.0)
+        check("btsdp: SDP service search and attribute decode",
+              "bt: sdp: service search: 1 record(s), handle 0x00010000" in out
+              and 'bt: sdp: service 0x00010000 "QimingOS RFCOMM"' in out
+              and "bt: sdp: ok (1 service(s) found)" in out, out)
+
+        out = s.command("btrfcomm", timeout=15.0)
+        check("btrfcomm: RFCOMM channel opens and echoes a frame",
+              "bt: rfcomm: DLCI 0 (multiplexer) up" in out
+              and "bt: rfcomm: DLCI 2 (channel 1) up" in out
+              and 'bt: rfcomm: echoed "hello-bt" (8 bytes)' in out, out)
 
         out = s.command("net")
         check("net: NIC status shows MAC and unconfigured IPv4",
