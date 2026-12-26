@@ -68,6 +68,12 @@ class Session:
                 "-netdev", "user,id=net0",
                 "-device", "rtl8139,netdev=net0,mac=52:54:00:12:34:56",
             ]
+        if nic == "e1000e":
+            # Intel 82574L NIC instead of QEMU's default e1000 (M5 slice 5.10).
+            cmd += [
+                "-netdev", "user,id=net0",
+                "-device", "e1000e,netdev=net0,mac=52:54:00:12:34:56",
+            ]
         cmd += [
             # USB UHCI controller with a HID keyboard and mouse (M5 slice 5.5).
             "-usb",
@@ -1440,6 +1446,32 @@ def main():
                 os.unlink(usb_disk)
             except OSError:
                 pass
+
+    # Sixth QEMU boot: the Intel 82574L (e1000e) NIC driver (M5 slice 5.10).
+    s6 = Session(nic="e1000e")
+    try:
+        end6 = s6.wait_prompt(BOOT_TIMEOUT)
+        boot6 = s6.snapshot()[:end6].decode(errors="replace")
+        s6.cursor = end6 + len(PROMPT.encode())
+        check("e1000e: NIC initialised with its MAC address",
+              "[ ok ] net: e1000e at " in boot6
+              and "mac 52:54:00:12:34:56, link up" in boot6, boot6)
+        out = s6.command("dhcp", timeout=20.0)
+        check("e1000e: DHCP obtains an IPv4 lease from QEMU slirp",
+              "net: dhcp: ip 10.0.2.15 netmask 255.255.255.0 gateway 10.0.2.2 "
+              "dns 10.0.2.3" in out, out)
+        out = s6.command("net", timeout=10.0)
+        check("e1000e: status shows the NIC and IPv4 configuration",
+              "net: e1000e at " in out and "mac 52:54:00:12:34:56" in out
+              and "net: ip 10.0.2.15 netmask 255.255.255.0 gateway 10.0.2.2 "
+              "dns 10.0.2.3" in out, out)
+        out = s6.command("ping 10.0.2.2", timeout=20.0)
+        check("e1000e: ICMP echo through the e1000e NIC",
+              "ping: reply from 10.0.2.2: seq 1 bytes=56" in out
+              and "ping: 1 sent, 1 received, 0% loss" in out, out)
+    finally:
+        if not keep:
+            s6.close()
 
     if not keep:
         try:

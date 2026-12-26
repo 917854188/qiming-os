@@ -31,7 +31,7 @@ kernel and its distributions follow.
   (`SIGSTOP`/`SIGTSTP`/`SIGCONT`, `wait4` `WNOHANG`/`WUNTRACED`/`WCONTINUED`,
   Ctrl-Z, and `sh` `&`/`jobs`/`fg`/`bg`), loadable kernel modules
   (`insmod`/`rmmod`/`lsmod`, ELF64 relocatable objects such as
-  `/lib/modules/hello.ko`), PCI enumeration and polled e1000 and RTL8139
+  `/lib/modules/hello.ko`), PCI enumeration and polled e1000, e1000e and RTL8139
   network drivers with ARP, ICMP `ping` and DHCP (`lspci`, `net`, `dhcp`,
   `ping` shell commands), host-name resolution (`/etc/hosts` plus UDP DNS A queries
   to the DHCP DNS server, `gethostbyname` and `dns HOSTNAME`), a small
@@ -60,7 +60,7 @@ boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
             ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO, AHCI, USB mass storage),
-            PCI networking (pci.c, net.c: e1000 and RTL8139), DNS resolver (dns.c), socket layer (sock.c),
+            PCI networking (pci.c, net.c: e1000, e1000e and RTL8139), DNS resolver (dns.c), socket layer (sock.c),
             USB UHCI host controller, HID keyboard and mass storage (usb.c, usbmsd.c), Bluetooth host
             stack (bt.c),
             loadable kernel modules (module.c, modules/hello.c), SYSCALL
@@ -128,8 +128,9 @@ the `hello [ARG]` command; `lsmod` lists loaded modules and `rmmod hello`
 runs its exit function and unloads it. See [kernel/modules/hello.c](kernel/modules/hello.c).
 
 Networking: `lspci` lists PCI devices and `net` shows the active NIC (the
-polled e1000 driver for QEMU's default NIC, or the RTL8139 driver for
-`-device rtl8139`; MAC `52:54:00:12:34:56` in the tests) and IPv4 state. `dhcp` runs the DHCP
+polled e1000 driver for QEMU's default NIC, the e1000e driver for
+`-device e1000e`, or the RTL8139 driver for `-device rtl8139`; MAC
+`52:54:00:12:34:56` in the tests) and IPv4 state. `dhcp` runs the DHCP
 client against QEMU's user-mode network and `ping 10.0.2.2` sends ICMP echo
 requests; the driver is polled and ARP/ICMP/DHCP run in the kernel. A small
 AF_INET socket layer (syscalls `socket`/`bind`/`connect`/`sendto`/`recvfrom`,

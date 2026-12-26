@@ -238,11 +238,14 @@ fourth QEMU session with `-device ich9-ahci` and `ide-hd` over the QFS1
 disk. Slice 5.9 adds a USB mass-storage driver (`kernel/usbmsd.c`: Bulk-Only
 Transport with SCSI commands over the UHCI bulk endpoints, block device
 `usb0`) and a fifth QEMU session with `-device usb-storage` over the QFS1
-disk. The suite passes 219/218/217 checks at 2048M/1536M/1024M (initrd 38
-files, 15 without userland, 6 tiny; minimal distro 32 files).
+disk. Slice 5.10 adds the Intel 82574L (`e1000e`) NIC alongside the e1000
+driver and a sixth QEMU session with `-device e1000e`. The suite passes
+223/222/221 checks at 2048M/1536M/1024M (initrd 38 files, 15 without
+userland, 6 tiny; minimal distro 32 files).
 
 - Networking: e1000 driver, ARP/IPv4/ICMP/DHCP (**done, slice 5.0**);
   RTL8139 NIC driver and a third QEMU session (**done, slice 5.7**);
+  e1000e (82574L) NIC driver and a sixth QEMU session (**done, slice 5.10**);
   UDP/TCP sockets and the minimal HTTP client (**done, slice 5.1**;
   remaining: virtio-net and other QEMU devices, interrupt-driven RX).
 - AHCI SATA controller: `pci_find_class`, polled AHCI driver

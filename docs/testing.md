@@ -221,6 +221,13 @@ at /disk`, `lsblk` must list `usb0`, `blkread usb0 0` must print the QFS1
 magic `51 46 53 31`, `run /bin/cat /disk/kept.txt` must read a file written
 in the earlier sessions, and `run /bin/sh -c "echo usb-ok > /disk/usb.txt;
 cat /disk/usb.txt"` must round-trip through the USB disk (six new checks).
+A sixth QEMU session boots with `-netdev user,id=net0 -device
+e1000e,netdev=net0,mac=52:54:00:12:34:56` (the Intel 82574L NIC); the
+boot log must report `[ ok ] net: e1000e at 00:03.0, mac
+52:54:00:12:34:56, link up`, `dhcp` must obtain the `10.0.2.15` lease, `net`
+must report `net: e1000e at` with the lease, and `ping 10.0.2.2` must print
+`ping: reply from 10.0.2.2: seq 1 bytes=56` and `ping: 1 sent, 1 received,
+0% loss` (four new checks).
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -244,11 +251,11 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 219 checks (with the userland checkout; the kernel-only build
+reports 223 checks (with the userland checkout; the kernel-only build
 without it is not part of the automated matrix). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(218 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (217 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(222 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (221 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with

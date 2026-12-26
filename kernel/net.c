@@ -88,7 +88,7 @@ static u8 g_bus, g_dev, g_fn;
 static u8 g_mac[6];
 static int g_nic_up;
 static int g_link_up;
-enum { NIC_NONE = 0, NIC_E1000 = 1, NIC_RTL8139 = 2 };
+enum { NIC_NONE = 0, NIC_E1000 = 1, NIC_RTL8139 = 2, NIC_E1000E = 3 };
 static int g_nic_kind;
 static const char *g_nic_name = "none";
 
@@ -373,8 +373,16 @@ static void network_pump(void);
 
 static int e1000_init(void)
 {
-    if (pci_find(0x8086, 0x100E, &g_bus, &g_dev, &g_fn) != 0)
-        return -1;
+    /* 8086:100E is the 82540EM (e1000); 8086:10D3 is the 82574L (e1000e).
+     * Both share the legacy descriptor rings and register offsets used
+     * here; the e1000e reads its MAC from RAL/RAH rather than the EEPROM. */
+    u16 dev_id = 0x100E;
+    if (pci_find(0x8086, 0x100E, &g_bus, &g_dev, &g_fn) != 0) {
+        if (pci_find(0x8086, 0x10D3, &g_bus, &g_dev, &g_fn) != 0)
+            return -1;
+        dev_id = 0x10D3;
+    }
+    int is_1000e = (dev_id == 0x10D3);
 
     u16 cmd = pci_read16(g_bus, g_dev, g_fn, 0x04);
     cmd |= (1u << 1) | (1u << 2); /* memory space + bus master */
@@ -403,10 +411,12 @@ static int e1000_init(void)
     }
     mmio_write(E1000_CTRL, mmio_read(E1000_CTRL) | E1000_CTRL_SLU);
 
-    /* MAC address: EEPROM words 0..2, falling back to RAL/RAH. */
+    /* MAC address: EEPROM words 0..2 on e1000, RAL/RAH on e1000e,
+     * falling back to the other source. */
     u16 w0 = 0, w1 = 0, w2 = 0;
-    if (eeprom_read(0, &w0) == 0 && eeprom_read(1, &w1) == 0 &&
-        eeprom_read(2, &w2) == 0) {
+    int have_rom = (eeprom_read(0, &w0) == 0 && eeprom_read(1, &w1) == 0 &&
+                    eeprom_read(2, &w2) == 0);
+    if (have_rom && !is_1000e) {
         g_mac[0] = (u8)w0;
         g_mac[1] = (u8)(w0 >> 8);
         g_mac[2] = (u8)w1;
@@ -487,8 +497,8 @@ static int e1000_init(void)
                                E1000_RCTL_SECRC | E1000_RCTL_BSIZE_2048);
     (void)mmio_read(E1000_STATUS);
 
-    g_nic_kind = NIC_E1000;
-    g_nic_name = "e1000";
+    g_nic_kind = is_1000e ? NIC_E1000E : NIC_E1000;
+    g_nic_name = is_1000e ? "e1000e" : "e1000";
     g_nic_up = 1;
     kprintf("[ ok ] net: %s at %02x:%02x.%u, mac %02x:%02x:%02x:%02x:%02x:%02x, link %s\n",
             g_nic_name, g_bus, g_dev, g_fn, g_mac[0], g_mac[1], g_mac[2], g_mac[3],

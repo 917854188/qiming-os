@@ -601,6 +601,19 @@ All notable user-visible changes are recorded here. The format follows
   magic), a persisted file and a write/read-back round trip (six new checks);
   the suite reports 219/218/217 checks at 2048M/1536M/1024M (the initrd is
   unchanged: 38 files, 15 without userland, 6 tiny; minimal distro 32 files).
+- Intel e1000e (82574L) NIC support and a sixth QEMU session (M5 slice
+  5.10): `e1000_init()` in `kernel/net.c` now probes both `8086:100e`
+  (82540EM, `e1000`) and `8086:10d3` (82574L, `e1000e`). The e1000e shares
+  the legacy RX/TX descriptor rings and register layout used by the e1000
+  driver (BAR0 mapped at `PCI_MMIO_BASE`, `RCTL`/`TCTL`/`TIPG`), but takes
+  its MAC address from `RAL`/`RAH` rather than the EEPROM; `net_init` reports
+  the detected device as `e1000` or `e1000e` and `nic_rx_frame`/`nic_tx_frame`
+  dispatch unchanged. The suite reports 223/222/221 checks at
+  2048M/1536M/1024M (the initrd is unchanged: 38 files, 15 without userland,
+  6 tiny; minimal distro 32 files). `scripts/test.py` adds a sixth QEMU
+  session with `-netdev user,id=net0 -device
+  e1000e,netdev=net0,mac=52:54:00:12:34:56` and checks the e1000e boot line,
+  the DHCP lease, `net` status and `ping 10.0.2.2` (four new checks).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -685,8 +698,10 @@ All notable user-visible changes are recorded here. The format follows
   a persistent file and a write/read-back round trip; a fifth QEMU session
   with `-device usb-storage` checks the `usb0` boot lines, the QFS1 mount on
   `usb0`, `lsblk`, `blkread`, a persistent file and a write/read-back round
-  trip; defaults to `-m 2048M` (219 checks; `QEMU_MEM=1536M` gives 218,
-  `QEMU_MEM=1024M` gives 217), and CI runs the 2048M and 1536M matrices.
+  trip; a sixth QEMU session with `-device e1000e` checks the `e1000e` boot
+  line, DHCP, `net` status and `ping`; defaults to `-m 2048M` (223 checks;
+  `QEMU_MEM=1536M` gives 222, `QEMU_MEM=1024M` gives 221), and CI runs the
+  2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
   `/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`,
