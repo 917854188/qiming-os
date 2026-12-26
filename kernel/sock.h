@@ -26,13 +26,15 @@ i64 sock_write_user(struct qk_sock *s, u64 ubuf, u64 len);
 /* Number of bytes available without blocking (diagnostics / fstat). */
 u32 sock_pending(const struct qk_sock *s);
 
-/* System call implementations (qiming/syscall.h numbers 34..38). */
+/* System call implementations (qiming/syscall.h numbers 34..41). */
 i64 sock_sys_socket(u64 domain, u64 type, u64 proto);
 i64 sock_sys_bind(u64 fd, u64 uaddr, u64 alen);
 i64 sock_sys_connect(u64 fd, u64 uaddr, u64 alen);
 i64 sock_sys_sendto(u64 fd, u64 ubuf, u64 len, u64 flags, u64 uaddr, u64 alen);
 i64 sock_sys_recvfrom(u64 fd, u64 ubuf, u64 len, u64 flags, u64 uaddr,
                       u64 ualen);
+i64 sock_sys_listen(u64 fd, u64 backlog);
+i64 sock_sys_accept(u64 fd, u64 uaddr, u64 ualen);
 
 /* Called by kernel/net.c when an IPv4 UDP or TCP segment arrives.  Ports
  * and addresses are host-order integers. */

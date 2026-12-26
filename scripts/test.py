@@ -31,7 +31,7 @@ QEMU_MEM = os.environ.get("QEMU_MEM", "2048M")
 
 
 class Session:
-    def __init__(self, mem=None, disk=None):
+    def __init__(self, mem=None, disk=None, hostfwd=None):
         cmd = [
             QEMU,
             "-drive", "format=raw,file=" + IMAGE,
@@ -39,6 +39,15 @@ class Session:
         if disk:
             # Second IDE disk (ata1) carrying a QFS1 filesystem.
             cmd += ["-drive", "format=raw,file=" + disk + ",index=1,if=ide"]
+        if hostfwd:
+            # Forward a host TCP port to a guest listening socket (used by
+            # the tcpserv checks, M5 slice 5.3).
+            host_port, guest_port = hostfwd
+            cmd += [
+                "-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:%d-:%d"
+                % (host_port, guest_port),
+                "-device", "e1000,netdev=net0,mac=52:54:00:12:34:56",
+            ]
         cmd += [
             "-m", mem or QEMU_MEM,
             "-display", "none",
@@ -203,7 +212,13 @@ def main():
     closed_port = closed_sock.getsockname()[1]
     closed_sock.close()
 
-    s = Session(disk=data_disk)
+    # A host port that QEMU forwards to the guest's tcpserv (M5 slice 5.3).
+    fwd_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    fwd_sock.bind(("127.0.0.1", 0))
+    fwd_port = fwd_sock.getsockname()[1]
+    fwd_sock.close()
+
+    s = Session(disk=data_disk, hostfwd=(fwd_port, 18080))
     try:
         boot_end = s.wait_prompt(BOOT_TIMEOUT)
         boot = s.snapshot()[:boot_end].decode(errors="replace")
@@ -220,11 +235,11 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(31 files" in boot or "(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+              and ("(32 files" in boot or "(31 files" in boot or "(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
                    or "(20 files" in boot or "(18 files" in boot or "(13 files" in boot or "(12 files" in boot or "(11 files" in boot
                    or "(10 files" in boot or "(9 files" in boot or "(8 files" in boot or "(7 files" in boot or "(5 files" in boot
                    or "(4 files" in boot), boot)
-        has_userland = ("(31 files" in boot or "(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+        has_userland = ("(32 files" in boot or "(31 files" in boot or "(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
                         or "(20 files" in boot or "(18 files" in boot or "(13 files" in boot or "(12 files" in boot or "(11 files" in boot)
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
@@ -1077,6 +1092,37 @@ def main():
                   "hello from the socket" in out
                   and "run: pid %d exited with status 0" % (rn_pid + 38) in out,
                   out)
+
+            # TCP server sockets (M5 slice 5.3): tcpserv listens on guest
+            # port 18080; QEMU's user-mode host forward on 127.0.0.1:fwd_port
+            # delivers a host connection to it.  Pid accounting: the cat
+            # above was rn_pid+38, so tcpserv is rn_pid+39.
+            ts_pid = rn_pid + 39
+            start = s.cursor
+            s.send("run /bin/tcpserv 18080")
+            s.wait_for("tcpserv: listening on port 18080", 15.0, start=start)
+            host_data = b""
+            cl = socket.create_connection(("127.0.0.1", fwd_port), timeout=10)
+            try:
+                cl.sendall(b"ping over tcp")
+                cl.shutdown(socket.SHUT_WR)
+                while True:
+                    chunk = cl.recv(4096)
+                    if not chunk:
+                        break
+                    host_data += chunk
+            finally:
+                cl.close()
+            end = s.wait_prompt(15.0)
+            seg = s.snapshot()[start:end].decode(errors="replace")
+            s.cursor = end + len(PROMPT.encode())
+            check("sockets: tcpserv accepts a connection through the QEMU port forward",
+                  "tcpserv: connection from" in seg, seg)
+            check("sockets: tcpserv echoes the data back to the host",
+                  host_data == b"ping over tcp", repr(host_data))
+            check("sockets: tcpserv reports the echoed bytes and exits 0",
+                  "tcpserv: connection closed (13 bytes echoed)" in seg
+                  and "run: pid %d exited with status 0" % ts_pid in seg, seg)
 
         # Loadable kernel modules: /lib/modules/hello.ko is an ELF64
         # relocatable object loaded at run time by `insmod` (kernel shell,

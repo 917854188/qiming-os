@@ -35,14 +35,14 @@ kernel and its distributions follow.
   driver with ARP, ICMP `ping` and DHCP (`lspci`, `net`, `dhcp`, `ping`
   shell commands), host-name resolution (`/etc/hosts` plus UDP DNS A queries
   to the DHCP DNS server, `gethostbyname` and `dns HOSTNAME`), a small
-  AF_INET socket layer (`socket`/`bind`/`connect`/`sendto`/`recvfrom`: UDP
-  sockets and a minimal TCP client) with a `wget` HTTP/1.0 client that
-  accepts host names, and userland
+  AF_INET socket layer (`socket`/`bind`/`connect`/`sendto`/`recvfrom`/`listen`/`accept`:
+  UDP sockets, a TCP client and a TCP listener) with a `wget` HTTP/1.0 client
+  that accepts host names, and userland
   programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
   `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `tail`, `wc`, `grep`, `sleep`,
-  `qpm`, `mv`, `uname`, `wget` —
+  `qpm`, `mv`, `uname`, `wget`, `tcpserv` —
   a package-manager prototype that installs/removes the demo `hello` package
   from the `/repo` repository embedded in the initrd — packed into the initrd
   as `/bin/*`) work today
@@ -124,10 +124,13 @@ default NIC, MAC `52:54:00:12:34:56`) and IPv4 state. `dhcp` runs the DHCP
 client against QEMU's user-mode network and `ping 10.0.2.2` sends ICMP echo
 requests; the driver is polled and ARP/ICMP/DHCP run in the kernel. A small
 AF_INET socket layer (syscalls `socket`/`bind`/`connect`/`sendto`/`recvfrom`,
-UDP sockets and a minimal TCP client) is also in tree: from ring 3,
-`run /bin/wget http://10.0.2.2:8000/hello.txt /dl.txt` downloads a file from
-a host HTTP server through QEMU slirp, and `/bin/socktest` exercises the
-socket syscalls against host HTTP and UDP-echo servers (see
+`listen`/`accept`: UDP sockets, a TCP client and a TCP listener) is also in
+tree: from ring 3, `run /bin/wget http://10.0.2.2:8000/hello.txt /dl.txt`
+downloads a file from a host HTTP server through QEMU slirp,
+`run /bin/tcpserv 18080` listens on port 18080 and echoes one connection
+(reachable from the host with QEMU's `hostfwd` port forward), and
+`/bin/socktest` exercises the socket syscalls against host HTTP and
+UDP-echo servers (see
 `docs/syscall-abi.md` and [docs/roadmap.md](docs/roadmap.md), M5).
 
 Host names: `dns HOSTNAME` resolves through `/etc/hosts` (`localhost`,
@@ -167,7 +170,7 @@ next to the kernel tree (`../qiming-userland`, or point `USERLAND_DIR` at it)
 and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`,
 `/bin/mkdir`, `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`,
 `/bin/wc`, `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv`, `/bin/uname`
-and `/bin/wget` into the initrd; the shell command
+and `/bin/wget` and `/bin/tcpserv` into the initrd; the shell command
 `run /bin/sh` then starts the ring-3 shell. The initrd also carries the
 example loadable kernel module `/lib/modules/hello.ko` (loaded with the
 kernel shell's `insmod`). The embedded `/bin/heaptest` (no

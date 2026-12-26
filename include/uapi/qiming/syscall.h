@@ -52,6 +52,8 @@
 #define QK_SYS_sendto      37
 #define QK_SYS_recvfrom    38
 #define QK_SYS_gethostbyname 39
+#define QK_SYS_listen      40
+#define QK_SYS_accept      41
 
 /* Error numbers.  System calls return -errno in RAX when they fail. */
 #define QK_EPERM            1
@@ -266,5 +268,13 @@ struct qk_sockaddr_in {
  * DNS timeout, -QK_ENETUNREACH when no network/IP/DNS is configured and
  * -QK_EINVAL for a malformed name. */
 int gethostbyname(const char *name, unsigned int *addr);
+
+/* listen(40)/accept(41): turn a SOCK_STREAM socket into a passive TCP
+ * listener, then accept incoming connections.  accept() blocks until a
+ * connection arrives (15 s timeout), writes the peer address to *addr when
+ * addr is non-NULL (addrlen is the value sizeof(struct qk_sockaddr_in), as
+ * for recvfrom), and returns a new file descriptor for that connection. */
+int listen(int fd, int backlog);
+int accept(int fd, struct qk_sockaddr_in *addr, unsigned int addrlen);
 
 #endif /* QIMING_UAPI_SYSCALL_H */

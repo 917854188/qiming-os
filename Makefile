@@ -49,7 +49,7 @@ USERLAND_DIR ?= ../qiming-userland
 # the default ones.
 INITRD_OVERLAY ?=
 OVERLAY_FILES := $(if $(strip $(INITRD_OVERLAY)),$(shell find $(INITRD_OVERLAY) -type f 2>/dev/null | sort))
-USERLAND_PROGS := sh echo cat ls rm mkdir kill cp touch head tail wc grep sleep qpm mv uname wget
+USERLAND_PROGS := sh echo cat ls rm mkdir kill cp touch head tail wc grep sleep qpm mv uname wget tcpserv
 USERLAND_BINS :=
 ifeq ($(CONFIG_USERLAND),y)
 ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)
@@ -154,7 +154,7 @@ $(BUILD)/user/%.elf: $(BUILD)/user/%.o user/user.ld
 # /etc/hosts (name resolution entries for the DNS slice), the /repo demo
 # repository when CONFIG_DEMO_REPO=y and the qiming-userland programs when
 # CONFIG_USERLAND=y and a built checkout is found.  A default build packs
-# 31 files (13 without userland, 5 with every Kconfig symbol off).
+# 32 files (13 without userland, 5 with every Kconfig symbol off).
 $(BUILD)/initrd/root/sbin/init: $(BUILD)/user/init.elf
 	@mkdir -p $(dir $@)
 	cp $< $@

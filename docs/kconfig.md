@@ -13,14 +13,14 @@ Without a `.config` file every symbol takes its declared default, so a plain
 
 | Symbol | Default | Effect |
 |---|---|---|
-| `CONFIG_USERLAND` | `y` | Pack the `qiming-userland` programs (`/bin/sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `tail`, `wc`, `grep`, `sleep`, `qpm`, `mv`, `uname`, `wget`) into the initrd when a `USERLAND_DIR` checkout is present. |
+| `CONFIG_USERLAND` | `y` | Pack the `qiming-userland` programs (`/bin/sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `tail`, `wc`, `grep`, `sleep`, `qpm`, `mv`, `uname`, `wget`, `tcpserv`) into the initrd when a `USERLAND_DIR` checkout is present. |
 | `CONFIG_DEMO_REPO` | `y` | Build and pack the `/repo` demo package repository (`index.json` + `pool/hello/hello-1.0.0-x86_64.qpk`) used by the `qpm` tests. |
 | `CONFIG_EMBEDDED_TESTS` | `y` | Pack the six ring-3 self-test programs: `/bin/sigtest`, `/bin/heaptest`, `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`. |
 | `CONFIG_DEV` | `y` | Create the `/dev` character-device nodes at boot (`vfs_dev_init()`). With it off the `[ ok ] dev:` line disappears and `/dev` is empty. |
 | `CONFIG_QFS` | `y` | Mount the QFS1 filesystem on `ata1` at `/disk` during boot (`qfs_init()`). With it off there is no `/disk` mount. |
 
 With every symbol enabled and a userland checkout present, the initrd holds
-31 files. The core entries (`/sbin/init`, `/bin/hello`, `/etc/hosts`, `/etc/motd` and the
+32 files. The core entries (`/sbin/init`, `/bin/hello`, `/etc/hosts`, `/etc/motd` and the
 example module `/lib/modules/hello.ko`) are always packed; the symbols gate
 the rest. With no `.config` the defaults are all `y`.
 

@@ -901,6 +901,12 @@ void syscall_dispatch(trap_frame_t *tf)
     case QK_SYS_gethostbyname:
         ret = sys_gethostbyname(a1, a2);
         break;
+    case QK_SYS_listen:
+        ret = sock_sys_listen(a1, a2);
+        break;
+    case QK_SYS_accept:
+        ret = sock_sys_accept(a1, a2, a3);
+        break;
     case QK_SYS_fork:
         ret = sys_fork(tf);
         break;

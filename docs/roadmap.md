@@ -215,14 +215,18 @@ networking. Slice 5.1 adds the AF_INET socket layer (`kernel/sock.c`:
 `/bin/socktest` and the userland `wget` HTTP/1.0 client. Slice 5.2 adds
 host-name resolution (`kernel/dns.c`: `/etc/hosts` and UDP DNS A queries to
 the DHCP DNS server, `gethostbyname` syscall 39, the `dns HOSTNAME` shell
-command and host-name URLs in `wget`). The suite passes 187/186/185 checks
-at 2048M/1536M/1024M (initrd 31 files, 13 without userland, 5 tiny;
-minimal distro 26 files).
+command and host-name URLs in `wget`). Slice 5.3 adds TCP server sockets
+(`listen`/`accept` in `kernel/sock.c`, syscalls 40/41, the userland
+`tcpserv` echo server and a QEMU host-port-forward test). The suite passes
+190/189/188 checks at 2048M/1536M/1024M (initrd 32 files, 13 without
+userland, 5 tiny; minimal distro 27 files).
 
 - Networking: e1000 driver, ARP/IPv4/ICMP/DHCP (**done, slice 5.0**);
   UDP/TCP sockets and the minimal HTTP client (**done, slice 5.1**;
-  remaining: TCP server sockets (`listen`/`accept`), rtl8139 and other QEMU
+  remaining: rtl8139 and other QEMU
   devices, interrupt-driven RX).
+- TCP server sockets: `listen`/`accept`, the `tcpserv` echo server and a
+  QEMU host port forward test (**done, slice 5.3**).
 - Host name resolution: `/etc/hosts`, UDP DNS A queries via the DHCP DNS
   server, `gethostbyname` (39) and `wget http://HOST/...` (**done, slice
   5.2**).

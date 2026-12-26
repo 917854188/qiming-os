@@ -160,6 +160,12 @@ closed TCP port returning `-ECONNREFUSED`), then `run /bin/wget
 http://10.0.2.2:TCP_PORT/hello.txt /dl.txt` prints `wget: HTTP/1.0 200 OK`
 and `wget: saved 21 bytes to /dl.txt`, and `run /bin/cat /dl.txt` prints
 `hello from the socket`.
+The TCP server path is exercised with `run /bin/tcpserv 18080`: the test
+suite starts QEMU with `-netdev user,id=net0,hostfwd=tcp:127.0.0.1:PORT-:18080`
+and an explicit e1000 device, waits for `tcpserv: listening on port 18080`,
+connects from the host, sends `ping over tcp`, half-closes and reads the echo
+back, then checks `tcpserv: connection from`, the echoed payload, `tcpserv:
+connection closed (13 bytes echoed)` and the exit status.
 Host-name resolution is checked next: `dns 10.0.2.2` prints `dns:
 10.0.2.2 -> 10.0.2.2`, `dns host` resolves from `/etc/hosts` to `10.0.2.2`,
 `dns example.com` resolves an A record through the slirp DNS server, and
@@ -188,11 +194,11 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 187 checks (with the userland checkout; the kernel-only build
+reports 190 checks (with the userland checkout; the kernel-only build
 without it is not part of the automated matrix). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(186 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (185 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(189 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (188 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with
@@ -205,8 +211,8 @@ user-space programs come from a sibling checkout of
 `Makefile` builds `$(USERLAND_DIR)` (default `../qiming-userland`) and packs
 `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
 `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`, `/bin/wc`,
-`/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv`, `/bin/uname` and
-`/bin/wget` into the initrd (31 ramfs files including the
+`/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv`, `/bin/uname`,
+`/bin/wget` and `/bin/tcpserv` into the initrd (32 ramfs files including the
 embedded `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
 `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
 `/etc/hosts`, `/etc/motd`, the example module `/lib/modules/hello.ko` and the `/repo` demo
@@ -277,7 +283,7 @@ the ramfs mount and prompt), the minimal distro recipe
 (`bash distro/minimal/build.sh`, which builds the kernel + userland +
 `welcome` package out-of-tree into `distro/minimal/out/`, writes
 `manifest.txt`/`SHA256SUMS`, boots `qiming-minimal.iso` and checks its
-26-file ramfs and prompt) and `scripts/test.py` (at 2 GiB and 1.5 GiB guest
+27-file ramfs and prompt) and `scripts/test.py` (at 2 GiB and 1.5 GiB guest
 RAM) on every push to `main` and every pull request, and uploads the built
 image as an artifact. Pushing a `v*` tag runs `.github/workflows/release.yml`
 instead of the normal CI: it builds a release set with `tools/mkrelease.sh`

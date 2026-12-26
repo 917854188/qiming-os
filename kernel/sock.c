@@ -38,6 +38,7 @@
 #define TCP_ESTABLISHED 2
 #define TCP_CLOSE_WAIT  3
 #define TCP_ERROR       4
+#define TCP_LISTEN      5
 
 struct sock_udp_pkt {
     u16 len;
@@ -74,6 +75,11 @@ struct qk_sock {
     u16 peer_window;
     u32 rxlen;
     u8 rxbuf[SOCK_RX_CAP];
+
+    /* Passive open (listen/accept): children of a listening socket. */
+    int accepted_pending;
+    int backlog;
+    struct qk_sock *parent;
 };
 
 static struct qk_sock g_socks[SOCK_MAX];
@@ -198,6 +204,16 @@ void sock_release(struct qk_sock *s)
             net_tcp_send(s->remote_ip, s->local_port, s->remote_port,
                          s->snd_nxt, s->rcv_nxt, TCP_FIN | TCP_ACK, 0, NULL, 0);
     }
+    /* Drop unaccepted children of a listening socket and detach any
+     * already-accepted children so they keep working independently. */
+    for (int i = 0; i < SOCK_MAX; i++) {
+        struct qk_sock *c = &g_socks[i];
+        if (!c->used || c->parent != s)
+            continue;
+        if (c->accepted_pending)
+            c->used = 0;
+        c->parent = NULL;
+    }
     s->used = 0;
 }
 
@@ -243,8 +259,50 @@ void sock_tcp_input(u32 src_ip, u16 src_port, u16 dst_port, u32 seq, u32 ack,
             break;
         }
     }
-    if (!s)
+    if (!s) {
+        /* Passive open: a SYN for a listening socket creates a child
+         * connection that accept() hands out as a fresh file descriptor. */
+        if ((flags & TCP_SYN) && !(flags & TCP_ACK)) {
+            for (int i = 0; i < SOCK_MAX; i++) {
+                struct qk_sock *l = &g_socks[i];
+                if (!l->used || l->type != QK_SOCK_STREAM || !l->bound ||
+                    l->tcp_state != TCP_LISTEN || l->local_port != dst_port)
+                    continue;
+                if (l->local_ip && l->local_ip != net_my_ip())
+                    continue;
+                int pending = 0;
+                for (int j = 0; j < SOCK_MAX; j++) {
+                    if (g_socks[j].used && g_socks[j].parent == l &&
+                        g_socks[j].accepted_pending)
+                        pending++;
+                }
+                if (pending >= l->backlog)
+                    return;
+                struct qk_sock *c = sock_alloc(QK_SOCK_STREAM);
+                if (!c)
+                    return;
+                u32 base = 0x30000000u +
+                           (u32)(pit_uptime_ms() & 0xFFFFu) * 131u;
+                c->bound = 1;
+                c->local_ip = net_my_ip();
+                c->local_port = dst_port;
+                c->remote_ip = src_ip;
+                c->remote_port = src_port;
+                c->snd_una = base;
+                c->snd_nxt = base + 1;
+                c->rcv_nxt = seq + 1;
+                c->peer_window = window;
+                c->tcp_state = TCP_ESTABLISHED;
+                c->connected = 1;
+                c->parent = l;
+                c->accepted_pending = 1;
+                (void)net_tcp_send(src_ip, dst_port, src_port, c->snd_una,
+                                   c->rcv_nxt, TCP_SYN | TCP_ACK,
+                                   SOCK_RX_CAP, NULL, 0);
+            }
+        }
         return;
+    }
 
     if (flags & TCP_RST) {
         s->tcp_error = (s->tcp_state == TCP_SYN_SENT) ? -QK_ECONNREFUSED
@@ -306,7 +364,7 @@ static i64 sock_stream_read(struct qk_sock *s, u64 ubuf, u64 len)
     u64 deadline;
     if (len == 0)
         return 0;
-    if (s->tcp_state == TCP_CLOSED)
+    if (s->tcp_state == TCP_CLOSED || s->tcp_state == TCP_LISTEN)
         return -QK_ENOTCONN;
     deadline = pit_uptime_ms() + 8000;
     for (;;) {
@@ -682,4 +740,73 @@ i64 sock_sys_recvfrom(u64 fd, u64 ubuf, u64 len, u64 flags, u64 uaddr,
             return wr;
     }
     return n;
+}
+
+i64 sock_sys_listen(u64 fd, u64 backlog)
+{
+    struct qk_sock *s = fd_sock(fd);
+    int r;
+    if (!s)
+        return -QK_ENOTSOCK;
+    if (s->type != QK_SOCK_STREAM)
+        return -QK_EINVAL;
+    if (s->tcp_state != TCP_CLOSED)
+        return -QK_EINVAL;
+    r = autobind(s);
+    if (r != 0)
+        return r;
+    if (backlog < 1)
+        backlog = 1;
+    if (backlog > 8)
+        backlog = 8;
+    s->backlog = (int)backlog;
+    s->tcp_state = TCP_LISTEN;
+    return 0;
+}
+
+i64 sock_sys_accept(u64 fd, u64 uaddr, u64 ualen)
+{
+    struct qk_sock *s = fd_sock(fd);
+    u64 deadline;
+    if (!s)
+        return -QK_ENOTSOCK;
+    if (s->tcp_state != TCP_LISTEN)
+        return -QK_EINVAL;
+    deadline = pit_uptime_ms() + 15000;
+    for (;;) {
+        for (int i = 0; i < SOCK_MAX; i++) {
+            struct qk_sock *c = &g_socks[i];
+            int wr;
+            int nfd;
+            if (!c->used || c->parent != s || !c->accepted_pending)
+                continue;
+            wr = write_sockaddr(uaddr, ualen, c->remote_ip, c->remote_port);
+            if (wr != 0)
+                return wr;
+            c->accepted_pending = 0;
+            c->parent = NULL;
+            nfd = proc_fd_alloc_sock(c, QK_O_RDWR);
+            if (nfd < 0) {
+                sock_release(c);
+                return nfd;
+            }
+            return nfd;
+        }
+        net_poll();
+        {
+            int have = 0;
+            for (int i = 0; i < SOCK_MAX; i++) {
+                if (g_socks[i].used && g_socks[i].parent == s &&
+                    g_socks[i].accepted_pending) {
+                    have = 1;
+                    break;
+                }
+            }
+            if (!have) {
+                if (pit_uptime_ms() >= deadline)
+                    return -QK_ETIMEDOUT;
+                sched_sleep_ticks(1);
+            }
+        }
+    }
 }
