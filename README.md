@@ -63,6 +63,8 @@ tools/      mkimage.py (disk image builder), mkiso.py (El Torito CD image
 scripts/    test.py (headless QEMU test suite), screenshot.sh (headless VGA
             capture), ppm2png.py (screenshot convert)
 docs/       architecture, boot protocol, syscall ABI, release and distro model
+distro/     minimal/ example distro recipe: build.sh builds the kernel, the
+            userland, a welcome .qpk package and a bootable ISO in one command
 ```
 
 ## Building and testing
@@ -80,6 +82,15 @@ make test       # run the headless QEMU self-test suite
 The ISO boots with `qemu-system-x86_64 -cdrom build/qiming.iso -boot d`;
 stage1 detects the memory-loaded CD image and relocates stage2 without INT 13h
 (see [docs/boot-protocol.md](docs/boot-protocol.md)).
+
+For a ready-made distribution image in one command, run
+`distro/minimal/build.sh`: it builds the kernel, the userland, a `welcome`
+`.qpk` package and `distro/minimal/out/qiming-minimal.iso` (plus
+`manifest.txt`/`SHA256SUMS`), then smoke-boots the ISO in QEMU. The recipe
+uses its own Kconfig-style config and an initrd overlay (`INITRD_OVERLAY` in
+the Makefile, merged by `tools/mkinitrd.py`); see
+[distro/minimal/README.md](distro/minimal/README.md) for the outputs and how
+to fork it.
 
 `make defconfig` writes a default `.config`, `make menuconfig` toggles the
 five `Kconfig` symbols (`USERLAND`, `DEMO_REPO`, `EMBEDDED_TESTS`, `DEV`,

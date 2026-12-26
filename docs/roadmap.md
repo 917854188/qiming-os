@@ -179,7 +179,13 @@ and the kernel shell being replaced by `/bin/sh` running as pid 1 in ring
   BIOS-loaded CD image when INT 13h is unavailable and stage2 reads the
   kernel from `0xFC00`/`0xFE00`; `make img` alias; CI ISO boot smoke step).
   `distro/minimal/` example recipe building kernel + userland rootfs +
-  packages in one command.
+  packages in one command (**done, slice 3.2**: `distro/minimal/build.sh`
+  builds the kernel (own Kconfig-style config), a `qiming-userland`
+  checkout, a `welcome` `.qpk` package and `qiming-minimal.iso` out-of-tree
+  in `distro/minimal/out/`, writes `manifest.txt`/`SHA256SUMS`, smoke-boots
+  the ISO (23-file ramfs) and is run in CI; `INITRD_OVERLAY` +
+  `tools/mkinitrd.py` overlay merging, `-DINITRD_PATH`/`-DFAULT_PATH` in
+  `kernel/userprog.asm`).
 - Release engineering: `CHANGELOG.md`, signed `SHA256SUMS`, reproducible
   source tarball, CI release workflow, docs snapshot.
 - Tag **v0.1.0** and publish; ABI v1 + boot protocol v1 declared stable.

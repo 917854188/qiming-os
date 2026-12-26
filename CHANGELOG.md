@@ -316,6 +316,25 @@ All notable user-visible changes are recorded here. The format follows
   (`make iso`, `-cdrom build/qiming.iso -boot d`, checks the ramfs mount and
   prompt); docs/boot-protocol.md documents the CD layout and memory-boot
   path.
+- Minimal distro recipe (M4 slice 3.2): new `distro/minimal/` builds the
+  kernel, a `qiming-userland` checkout, a `welcome` package (via
+  `tools/mkpkg.py` into `/repo`) and a bootable El Torito ISO in one command
+  (`bash distro/minimal/build.sh`, options `--userland PATH`, `--no-smoke`),
+  then boots the ISO in QEMU and checks the ramfs mount and ring-3 prompt.
+  Artifacts (`qiming-minimal.iso`, `qiming-minimal.img`,
+  `qiming-minimal-data.img`, `manifest.txt`, `SHA256SUMS`, `smoke.log`) land
+  in `distro/minimal/out/`. The recipe uses its own Kconfig-style
+  `config` (`USERLAND=y`, `DEV=y`, `QFS=y`, `DEMO_REPO=n`,
+  `EMBEDDED_TESTS=n`), an `overlay/` tree (`/etc/motd`, `/etc/os-release`)
+  and an out-of-tree `BUILD` directory. The Makefile gained
+  `INITRD_OVERLAY`/`OVERLAY_FILES`: `tools/mkinitrd.py` takes an optional
+  overlay directory and merges it at pack time (overlay files replace root
+  files). The distro initrd has 23 files; `qpm install welcome` works inside
+  the booted distro. `kernel/userprog.asm` now receives the initrd and fault
+  demo paths through `-DINITRD_PATH`/`-DFAULT_PATH` so a custom `BUILD=...`
+  embeds its own files. CI gains a distro recipe step; the README and
+  `distro/minimal/README.md` document the recipe and how to fork it
+  (161/160/159 main-suite checks unchanged).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -379,6 +398,11 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Fixed
 
+- `kernel/userprog.asm` hardcoded `incbin "build/initrd.img"` and
+  `"build/user/fault.elf"`, so a build with a custom `BUILD=...` directory
+  (as used by `distro/minimal`) still embedded the default `build/` tree's
+  files; the Makefile now passes the paths through `-DINITRD_PATH` and
+  `-DFAULT_PATH`.
 - `vfs_rename_from` stored a raw NUL byte inside the `'\0'` character literal
   (`t->name[0] = '<NUL>'`), which newer GCC builds flag with "null character(s)
   preserved in literal"; the source now uses the escaped `'\0'`.

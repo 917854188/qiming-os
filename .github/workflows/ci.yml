@@ -58,6 +58,12 @@ jobs:
           grep -q "ramfs mounted at / (27 files" /tmp/iso.log
           grep -q "qiming> " /tmp/iso.log
 
+      - name: Distro minimal recipe (kernel + userland + package + ISO)
+        run: |
+          bash distro/minimal/build.sh
+          cat distro/minimal/out/manifest.txt distro/minimal/out/SHA256SUMS
+          grep -q "ramfs mounted at / (23 files" distro/minimal/out/smoke.log
+
       - name: Run QEMU self-test suite (2 GiB)
         run: python3 scripts/test.py
 

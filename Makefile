@@ -43,6 +43,12 @@ USER_LDFLAGS := -nostdlib -static -z max-page-size=0x1000 --build-id=none -T use
 # /bin/{sh,echo,cat,ls} in the initrd; without it the initrd only contains
 # the small programs built from this tree.
 USERLAND_DIR ?= ../qiming-userland
+
+# Optional directory tree merged into the initrd at pack time (used by
+# distro recipes, e.g. distro/minimal).  Files with the same path replace
+# the default ones.
+INITRD_OVERLAY ?=
+OVERLAY_FILES := $(if $(strip $(INITRD_OVERLAY)),$(shell find $(INITRD_OVERLAY) -type f 2>/dev/null | sort))
 USERLAND_PROGS := sh echo cat ls rm mkdir kill cp touch head tail wc grep sleep qpm mv uname
 USERLAND_BINS :=
 ifeq ($(CONFIG_USERLAND),y)
@@ -123,7 +129,11 @@ $(BUILD)/obj/%.o: kernel/%.asm
 	$(NASM) $(ASMFLAGS) $< -o $@
 
 # kernel/userprog.asm incbin's the fault demo and the initrd archive.
-$(BUILD)/obj/userprog.o: $(BUILD)/user/fault.elf $(BUILD)/initrd.img
+# Pass their actual paths through -D so a custom BUILD directory embeds its
+# own files instead of the default build/ tree.
+$(BUILD)/obj/userprog.o: kernel/userprog.asm $(BUILD)/user/fault.elf $(BUILD)/initrd.img
+	@mkdir -p $(dir $@)
+	$(NASM) $(ASMFLAGS) -DINITRD_PATH='"$(BUILD)/initrd.img"' -DFAULT_PATH='"$(BUILD)/user/fault.elf"' $< -o $@
 
 $(BUILD)/user/%.o: user/%.c include/uapi/qiming/syscall.h
 	@mkdir -p $(dir $@)
@@ -183,8 +193,8 @@ $(BUILD)/initrd/root/repo/pool/hello/hello-1.0.0-x86_64.qpk: tools/mkpkg.py $(BU
 	$(PYTHON) tools/mkpkg.py $(BUILD)/initrd/root/repo hello 1.0.0 x86_64 "Example QimingOS package" $(BUILD)/user/hello.elf:usr/bin/qhello $(BUILD)/repo/hello.txt:usr/share/qhello.txt
 endif
 
-$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(EMBEDDED_TEST_BINS) $(BUILD)/initrd/root/etc/motd $(REPO_BIN) $(USERLAND_BINS)
-	$(PYTHON) tools/mkinitrd.py $@ $(BUILD)/initrd/root
+$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(EMBEDDED_TEST_BINS) $(BUILD)/initrd/root/etc/motd $(REPO_BIN) $(USERLAND_BINS) $(OVERLAY_FILES)
+	$(PYTHON) tools/mkinitrd.py $@ $(BUILD)/initrd/root $(if $(strip $(INITRD_OVERLAY)),"$(INITRD_OVERLAY)")
 
 ifeq ($(CONFIG_USERLAND),y)
 ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)

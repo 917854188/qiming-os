@@ -237,7 +237,11 @@ repository next to the kernel (into `qiming-userland/`, with
 the initrd is under 60 KB and boots the tiny image to the kernel shell),
 then `make defconfig && make clean && make`, an ISO boot smoke test (`make
 iso`, boots `qiming.iso` with `-cdrom build/qiming.iso -boot d` and checks
-the ramfs mount and prompt) and `scripts/test.py` (at 2 GiB and 1.5 GiB guest
+the ramfs mount and prompt), the minimal distro recipe
+(`bash distro/minimal/build.sh`, which builds the kernel + userland +
+`welcome` package out-of-tree into `distro/minimal/out/`, writes
+`manifest.txt`/`SHA256SUMS`, boots `qiming-minimal.iso` and checks its
+23-file ramfs and prompt) and `scripts/test.py` (at 2 GiB and 1.5 GiB guest
 RAM) on every push to `main` and every pull request, and uploads the built
 image as an artifact. See `docs/kconfig.md` for the
 configuration symbols.

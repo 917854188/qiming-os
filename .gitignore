@@ -2,3 +2,4 @@ build/
 *.img
 __pycache__/
 *.pyc
+distro/minimal/out/

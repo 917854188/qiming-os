@@ -60,8 +60,11 @@ free to change between releases.
    Modified kernels should not be called "QimingOS" alone; unmodified builds
    from a release tag may be called "QimingOS vX.Y.Z".
 
-The repository will keep a `distro/` example (minimal config + rootfs recipe)
-so a first distribution is a one-command build once userland lands.
+The repository keeps a `distro/` example (`distro/minimal/`, slice 3.2): a
+one-command build (`bash distro/minimal/build.sh`) of the kernel, the
+userland, a `welcome` `.qpk` package and a bootable ISO using its own
+Kconfig-style config and initrd overlay; fork it by copying the directory and
+editing `overlay/`, `pkg/` and `config` (`distro/minimal/README.md`).
 
 ## Package format (planned)
 

@@ -125,7 +125,16 @@ kernel via `kernel/userprog.asm` (`initrd_start`/`initrd_end`).
 ring-3 self-tests), `CONFIG_DEV` (`vfs_dev_init()`) and `CONFIG_QFS`
 (`qfs_init()`). Defaults leave the default build unchanged (27 files); a
 tiny `.config` with all symbols off yields 3 initrd files and a ~90 KB
-kernel.
+kernel. `INITRD_OVERLAY` (optional directory tree) is merged into the initrd
+at pack time by `tools/mkinitrd.py` (overlay files replace root files) and
+`kernel/userprog.asm` receives the initrd/fault-demo paths through
+`-DINITRD_PATH`/`-DFAULT_PATH`, so custom `BUILD=...` directories embed
+their own files. `distro/minimal/build.sh` uses both for an out-of-tree
+distro build (own Kconfig-style `config`, overlay `/etc/motd` +
+`/etc/os-release`, a `welcome` package built with `tools/mkpkg.py` into
+`/repo`, ISO output, `manifest.txt`, `SHA256SUMS` and a QEMU smoke test;
+the distro initrd has 23 files and the recipe is documented in
+`distro/minimal/README.md`).
 `scripts/test.py` boots the images headless in QEMU and drives the serial
 shell; it copies `build/data.img` to a temporary file and attaches it as the
 second disk, then reboots a second session on the same copy to verify

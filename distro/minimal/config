@@ -1,0 +1,9 @@
+#
+# QimingOS minimal distro configuration (Kconfig-style .config).
+# Used by distro/minimal/build.sh through CONFIG_FILE; see docs/kconfig.md.
+#
+CONFIG_USERLAND=y
+# CONFIG_DEMO_REPO is not set
+# CONFIG_EMBEDDED_TESTS is not set
+CONFIG_DEV=y
+CONFIG_QFS=y
