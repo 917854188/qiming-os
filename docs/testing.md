@@ -259,6 +259,14 @@ list `vblk0` with 1024 sectors, `blkread vblk0 0` must show the `51 46 53
 31` superblock magic, `run /bin/cat /disk/kept.txt` must print `moved` and a
 `/bin/sh -c` write and read-back of `/disk/vblk.txt` must print `vblk-ok`
 (six new checks).
+A twelfth QEMU session attaches a generated 66597-sector FAT32 volume on
+the second IDE disk (a temporary `qiming-fat-*.img` holding `HELLO.TXT`, a
+`DOCS` sub-directory with `NOTE.TXT`, and the label `QIMINGFAT`); the boot
+log must list `ata1 (66597 sectors)`, `fatls ata1` must print the volume
+header and both root entries with `<DIR>` for `DOCS`, `fatcat ata1
+/HELLO.TXT` must print `hello fat32`, `fatls ata1 /DOCS` must show
+`NOTE.TXT`, `fatcat ata1 /DOCS/NOTE.TXT` must print `fat directory ok`,
+and `fatcat ata1 /NOPE.TXT` must report `fat: cannot open` (six new checks).
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -282,11 +290,11 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 243 checks (with the userland checkout; the kernel-only build
+reports 249 checks (with the userland checkout; the kernel-only build
 without it is not part of the automated matrix). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(242 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (241 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(248 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (247 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with

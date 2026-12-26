@@ -707,6 +707,20 @@ All notable user-visible changes are recorded here. The format follows
   `blkread`, a persistent file and a write/read-back round trip (six new
   checks; the suite reports 243/242/241 checks at 2048M/1536M/1024M, initrd
   unchanged at 38/15/6 files and minimal distro 32 files).
+- Read-only FAT32 filesystem driver (M5 slice 6.5): new `kernel/fat.c` and
+  `kernel/fat.h` parse the FAT32 BPB (512-byte sectors, power-of-two sectors
+  per cluster, two FATs, root cluster and volume label), walk FAT cluster
+  chains and 8.3 directory entries (case-insensitive, skipping `.`/`..`, long
+  file name entries and volume labels), resolve sub-directories and stream
+  file contents. New shell commands `fatls DEV [PATH]` (list a volume root or
+  sub-directory) and `fatcat DEV PATH` (print a file, up to 64 KiB) expose it
+  on any 512-byte block device. `scripts/test.py` adds a twelfth QEMU session
+  with a generated 66597-sector FAT32 volume on `ata1` (root entries
+  `HELLO.TXT` and `DOCS`, a `DOCS/NOTE.TXT` nested file and the label
+  `QIMINGFAT`) that checks the block device, `fatls`, `fatcat` and a
+  missing-file error (six new checks); the suite reports 249/248/247 checks at
+  2048M/1536M/1024M (initrd unchanged at 38/15/6 files, minimal distro 32
+  files).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -801,9 +815,11 @@ All notable user-visible changes are recorded here. The format follows
   0), a tenth checks `reboot` (QEMU exits 0 under `-no-reboot`), and an
   eleventh QEMU session with `-device virtio-blk-pci` checks the `vblk0`
   boot lines, the QFS1 mount on `vblk0`, `lsblk`, `blkread`, a persisted file
-  and a write/read-back round trip; defaults to `-m 2048M` (243 checks;
-  `QEMU_MEM=1536M` gives 242, `QEMU_MEM=1024M` gives 241), and CI runs the
-  2048M and 1536M matrices.
+  and a write/read-back round trip; a twelfth QEMU session with a generated
+  FAT32 volume on `ata1` checks `fatls` on the root and a sub-directory,
+  `fatcat` on a root and a nested file, and a missing-file error; defaults to
+  `-m 2048M` (249 checks; `QEMU_MEM=1536M` gives 248, `QEMU_MEM=1024M` gives
+  247), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
   `/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`,

@@ -23,6 +23,7 @@
 #include "usb.h"
 #include "bt.h"
 #include "acpi.h"
+#include "fat.h"
 
 #define LINE_MAX 128
 #define DYN_CMD_MAX 8
@@ -122,6 +123,8 @@ static void cmd_help(void)
     kprintf("  cat PATH   print a ramfs file\n");
     kprintf("  lsblk      list block devices\n");
     kprintf("  blkread DEV LBA [COUNT]  hex-dump sectors of a block device\n");
+    kprintf("  fatls DEV [PATH]  list a FAT32 volume or directory (read-only)\n");
+    kprintf("  fatcat DEV PATH   print a file from a FAT32 volume\n");
     kprintf("  mkfs DEV   format a block device as QFS1 (persistent filesystem)\n");
     kprintf("  mount [DEV]  mount a QFS1 disk at /disk (auto-mounted at boot)\n");
     kprintf("  insmod PATH  load an ELF64 kernel module\n");
@@ -439,6 +442,61 @@ static void cmd_blkread(char *arg)
     }
 }
 
+static void cmd_fatls(char *arg)
+{
+    char *p = arg;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (!*p) {
+        kprintf("usage: fatls DEV [PATH]\n");
+        return;
+    }
+    char *devname = p;
+    while (*p && *p != ' ' && *p != '\t')
+        p++;
+    char *path = "/";
+    if (*p) {
+        *p++ = '\0';
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p)
+            path = p;
+    }
+    fat_list(devname, path);
+}
+
+static void cmd_fatcat(char *arg)
+{
+    static u8 buf[65536];
+    char *p = arg;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (!*p) {
+        kprintf("usage: fatcat DEV PATH\n");
+        return;
+    }
+    char *devname = p;
+    while (*p && *p != ' ' && *p != '\t')
+        p++;
+    if (!*p) {
+        kprintf("usage: fatcat DEV PATH\n");
+        return;
+    }
+    *p++ = '\0';
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (!*p) {
+        kprintf("usage: fatcat DEV PATH\n");
+        return;
+    }
+    u32 len = 0;
+    if (fat_read_file(devname, p, buf, sizeof(buf), &len) != 0)
+        return;
+    console_write_n((const char *)buf, (size_t)len);
+    if (len == 0 || buf[len - 1] != '\n')
+        kprintf("\n");
+}
+
 /* Run a program stored in the ramfs: `run PATH [ARGS...]`. A bare name is
  * looked up in /bin. Double quotes group words that contain spaces. */
 static void cmd_mkfs(char *arg)
@@ -693,6 +751,10 @@ static void shell_exec(char *cmdline)
         cmd_lsblk();
     } else if (strcmp(cmd, "blkread") == 0) {
         cmd_blkread(arg);
+    } else if (strcmp(cmd, "fatls") == 0) {
+        cmd_fatls(arg);
+    } else if (strcmp(cmd, "fatcat") == 0) {
+        cmd_fatcat(arg);
     } else if (strcmp(cmd, "mkfs") == 0) {
         cmd_mkfs(arg);
     } else if (strcmp(cmd, "mount") == 0) {

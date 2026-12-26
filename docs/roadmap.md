@@ -254,7 +254,11 @@ PM1a_CNT writes for `poweroff`, FADT reset register for `reboot`) and
 ninth/tenth QEMU sessions. Slice 6.4 adds a legacy virtio-blk driver
 (`kernel/virtioblk.c`: queue 0, three-descriptor request chains for IN/OUT/
 FLUSH, block device `vblk0`) and an eleventh QEMU session with `-device
-virtio-blk-pci`. The suite passes 243/242/241 checks at
+virtio-blk-pci`. Slice 6.5 adds a read-only FAT32 filesystem driver
+(`kernel/fat.c`: BPB validation, FAT cluster chains, case-insensitive 8.3
+names, sub-directories), the `fatls` and `fatcat` shell commands, and a
+twelfth QEMU session with a generated FAT32 volume. The suite passes
+249/248/247 checks at
 2048M/1536M/1024M (initrd 38 files, 15 without userland, 6 tiny; minimal
 distro 32 files).
 
@@ -276,6 +280,11 @@ distro 32 files).
   `1af4:1001`, queue 0, 16-byte request + 512-byte data + status descriptor
   chain, READ/WRITE/FLUSH, block device `vblk0`), QFS1 on the virtio disk
   and an eleventh QEMU session (**done, slice 6.4**).
+- Read-only FAT32 filesystem: `kernel/fat.c`/`fat.h` (BPB validation, FAT
+  cluster chains, case-insensitive 8.3 names, sub-directories, 64 KiB
+  `fatcat` buffer), `fatls`/`fatcat` shell commands and a twelfth QEMU
+  session with a generated FAT32 volume (**done, slice 6.5**; remaining:
+  write support, long file names, multiple mount points).
 - Compressed embedded initrd: `tools/mkinitrd.py` LZ4-compresses the QIR1
   archive behind a `QILZ` header; `vfs_init()` unpacks it with
   `lz4_block_decode()` (default kernel 508044 -> 200844 bytes, initrd

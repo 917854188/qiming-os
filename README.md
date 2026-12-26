@@ -45,7 +45,8 @@ kernel and its distributions follow.
   HCI transport hook (`bt`, `btsdp`, `btrfcomm`), a minimal ACPI
   power-management layer (RSDP/RSDT/FADT/DSDT discovery, `_S5_` sleep type,
   `acpi`, `poweroff` and `reboot` via the ACPI reset register), a legacy
-  virtio-blk-pci block driver (`vblk0`), and userland
+  virtio-blk-pci block driver (`vblk0`), a read-only FAT32 filesystem driver
+  (`fatls`, `fatcat`), and userland
   programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
@@ -62,7 +63,8 @@ kernel and its distributions follow.
 boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
-            ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO, AHCI, NVMe, virtio-blk, USB mass storage),
+            ramfs/VFS, QFS1 on-disk filesystem, read-only FAT32 (fat.c),
+            block layer (ramdisk, ATA PIO, AHCI, NVMe, virtio-blk, USB mass storage),
             PCI networking (pci.c, net.c: e1000, e1000e, RTL8139 and virtio-net), DNS resolver (dns.c), socket layer (sock.c),
             USB UHCI host controller, HID keyboard and mass storage (usb.c, usbmsd.c), Bluetooth host
             stack (bt.c), ACPI power management (acpi.c),
@@ -227,23 +229,10 @@ the legacy virtio-blk driver (`kernel/virtioblk.c`, PCI `1af4:1001`); QFS1
 mounts it at `/disk`, `lsblk` lists it and `blkread vblk0 0` reads its
 superblock.
 
-With `-drive if=none,id=vblkdisk,format=raw,file=... -device
-virtio-blk-pci,drive=vblkdisk` the same image comes up as `vblk0` through
-the legacy virtio-blk driver (`kernel/virtioblk.c`, PCI `1af4:1001`); QFS1
-mounts it at `/disk`, `lsblk` lists it and `blkread vblk0 0` reads its
-superblock.
-
-With `-drive if=none,id=vblkdisk,format=raw,file=... -device
-virtio-blk-pci,drive=vblkdisk` the same image comes up as `vblk0` through
-the legacy virtio-blk driver (`kernel/virtioblk.c`, PCI `1af4:1001`); QFS1
-mounts it at `/disk`, `lsblk` lists it and `blkread vblk0 0` reads its
-superblock.
-
-With `-drive if=none,id=vblkdisk,format=raw,file=... -device
-virtio-blk-pci,drive=vblkdisk` the same image comes up as `vblk0` through
-the legacy virtio-blk driver (`kernel/virtioblk.c`, PCI `1af4:1001`); QFS1
-mounts it at `/disk`, `lsblk` lists it and `blkread vblk0 0` reads its
-superblock.
+With a FAT32 volume on the second IDE disk, the read-only FAT32 driver
+(`kernel/fat.c`) exposes the shell commands `fatls DEV [PATH]` and
+`fatcat DEV PATH`: it parses the BPB, walks FAT cluster chains, resolves
+8.3 names case-insensitively and lists sub-directories.
 
 Documentation:
 

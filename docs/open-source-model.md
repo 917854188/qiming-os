@@ -98,7 +98,8 @@ reimplement it.
   setuid `su`), a USB UHCI host controller with HID keyboard and a Bluetooth
   host stack (HCI, L2CAP, SDP, RFCOMM) with a virtual HCI controller, an
   LZ4-compressed embedded initrd, ACPI power management (`poweroff`,
-  `reboot`, `acpi`), and a legacy virtio-blk block driver (`vblk0`) (all
+  `reboot`, `acpi`), a legacy virtio-blk block driver (`vblk0`), and a
+  read-only FAT32 filesystem driver (all
   implemented; the first tag
   **v0.1.0** is pending).
 - Later: GATT, real Bluetooth hardware, SMP, portability, LTS branches.

@@ -30,10 +30,87 @@ QEMU = os.environ.get("QEMU", "qemu-system-x86_64")
 QEMU_MEM = os.environ.get("QEMU_MEM", "2048M")
 
 
+def make_fat32_image(path):
+    """Create a small FAT32 volume with one file, one directory and one
+    nested file for the read-only FAT32 driver checks (M5 slice 6.5)."""
+    total_sectors = 66597
+    spc = 1
+    fat_sectors = 520
+    bps = 512
+    boot = bytearray(bps)
+    boot[0:3] = b"EB\x58\x90"
+    boot[3:11] = b"MSWIN4.1"
+
+    def put16(off, val):
+        boot[off] = val & 0xFF
+        boot[off + 1] = (val >> 8) & 0xFF
+
+    def put32(off, val):
+        for i in range(4):
+            boot[off + i] = (val >> (8 * i)) & 0xFF
+
+    put16(11, bps)
+    boot[13] = spc
+    put16(14, 32)
+    boot[16] = 2
+    put16(19, 0)
+    boot[21] = 0xF8
+    put16(22, 0)
+    put16(24, 63)
+    put16(26, 255)
+    put32(32, total_sectors)
+    put32(36, fat_sectors)
+    put32(44, 2)
+    put16(48, 1)
+    put16(50, 6)
+    boot[64] = 0x80
+    boot[66] = 0x29
+    put32(67, 0x51494D47)
+    boot[71:82] = b"QIMINGFAT  "
+    boot[82:90] = b"FAT32   "
+    boot[510] = 0x55
+    boot[511] = 0xAA
+
+    def dirent(name, ext, attr, cluster, size):
+        d = bytearray(32)
+        d[0:8] = name.ljust(8).encode("ascii")
+        d[8:11] = ext.ljust(3).encode("ascii")
+        d[11] = attr
+        d[20:22] = ((cluster >> 16) & 0xFFFF).to_bytes(2, "little")
+        d[26:28] = (cluster & 0xFFFF).to_bytes(2, "little")
+        d[28:32] = size.to_bytes(4, "little")
+        return bytes(d)
+
+    with open(path, "wb") as f:
+        f.truncate(total_sectors * bps)
+        f.seek(0)
+        f.write(boot)
+        for fat_start in (32, 32 + fat_sectors):
+            fat = bytearray(520 * bps)
+            for c in range(2, 6):
+                fat[c * 4:c * 4 + 4] = (0x0FFFFFFF).to_bytes(4, "little")
+            f.seek(fat_start * bps)
+            f.write(fat)
+        # Cluster 2 (root) is at sector 1072; cluster 3 at 1073 holds
+        # HELLO.TXT; cluster 4 at 1074 is the DOCS directory; cluster 5 at
+        # 1075 holds NOTE.TXT.
+        f.seek(1072 * bps)
+        f.write(dirent("HELLO", "TXT", 0x20, 3, 12))
+        f.write(dirent("DOCS", "", 0x10, 4, 0))
+        f.write(bytes(32))
+        f.seek(1073 * bps)
+        f.write(b"hello fat32\n")
+        f.seek(1074 * bps)
+        f.write(dirent("NOTE", "TXT", 0x20, 5, 17))
+        f.write(bytes(32))
+        f.seek(1075 * bps)
+        f.write(b"fat directory ok\n")
+
+
 class Session:
     def __init__(self, mem=None, disk=None, hostfwd=None, nic=None,
                  ahci_disk=None, usb_disk=None, nvme_disk=None,
-                 vblk_disk=None):
+                 vblk_disk=None, fat_disk=None):
         cmd = [
             QEMU,
             "-drive", "format=raw,file=" + IMAGE,
@@ -41,6 +118,9 @@ class Session:
         if disk:
             # Second IDE disk (ata1) carrying a QFS1 filesystem.
             cmd += ["-drive", "format=raw,file=" + disk + ",index=1,if=ide"]
+        if fat_disk:
+            # FAT32 volume on the second IDE disk (M5 slice 6.5).
+            cmd += ["-drive", "format=raw,file=" + fat_disk + ",index=1,if=ide"]
         if ahci_disk:
             # SATA disk behind an AHCI controller (M5 slice 5.8).
             cmd += [
@@ -1643,6 +1723,42 @@ def main():
             s11.close()
             try:
                 os.unlink(vblk_disk)
+            except OSError:
+                pass
+
+    # Twelfth QEMU boot: the read-only FAT32 filesystem driver (M5 slice 6.5).
+    fat_fd, fat_disk = tempfile.mkstemp(prefix="qiming-fat-", suffix=".img")
+    os.close(fat_fd)
+    make_fat32_image(fat_disk)
+    s12 = Session(fat_disk=fat_disk)
+    try:
+        end12 = s12.wait_prompt(BOOT_TIMEOUT)
+        boot12 = s12.snapshot()[:end12].decode(errors="replace")
+        s12.cursor = end12 + len(PROMPT.encode())
+        check("fat32: ata1 block device with 66597 sectors registered",
+              "[ ok ] block: 3 devices:" in boot12
+              and "ata1 (66597 sectors)" in boot12, boot12)
+        out = s12.command("fatls ata1", timeout=10.0)
+        check("fat32: fatls lists the root directory entries",
+              "fat: ata1: FAT32 volume 'QIMINGFAT', 65525 clusters, "
+              "512-byte clusters" in out and "HELLO.TXT" in out
+              and "DOCS" in out and "<DIR>" in out, out)
+        out = s12.command("fatcat ata1 /HELLO.TXT", timeout=10.0)
+        check("fat32: fatcat reads a root file", "hello fat32" in out, out)
+        out = s12.command("fatls ata1 /DOCS", timeout=10.0)
+        check("fat32: fatls lists a sub-directory",
+              "NOTE.TXT" in out and "17" in out, out)
+        out = s12.command("fatcat ata1 /DOCS/NOTE.TXT", timeout=10.0)
+        check("fat32: fatcat reads a nested file",
+              "fat directory ok" in out, out)
+        out = s12.command("fatcat ata1 /NOPE.TXT", timeout=10.0)
+        check("fat32: missing file reports an error",
+              "fat: cannot open" in out, out)
+    finally:
+        if not keep:
+            s12.close()
+            try:
+                os.unlink(fat_disk)
             except OSError:
                 pass
 
