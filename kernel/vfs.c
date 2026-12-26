@@ -568,7 +568,7 @@ int vfs_rename_from(struct vfs_node *base, const char *oldpath,
         /* Open descriptors may still point at the replaced node. */
         t->next = NULL;
         t->parent = NULL;
-        t->name[0] = ' ';
+        t->name[0] = '\0';
     }
 
     if (n->backend == VFS_BACKEND_QFS && qfs_file_rename(n->name, nlast) != 0)

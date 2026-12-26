@@ -18,6 +18,7 @@
 ; Low-memory map used here:
 ;   0x0000 - 0x04FF  BIOS data / IVT
 ;   0x0500 - 0x06FF  kernel header read buffer
+;   0x0700 - 0x07FF  cd memory-boot marker ("QBDC" set by stage 1) + probe scratch
 ;   0x1000 - 0x7FFF  page tables (see below)
 ;   0x8000 - 0x80FF  boot_info
 ;   0x8100 - 0x86FF  E820 entries (64 * 24 bytes)
@@ -35,6 +36,10 @@
 ; -----------------------------------------------------------------------------
 BITS 16
 ORG 0xA000
+
+; Checked by stage 1 before relocating the BIOS-loaded CD image.
+stage2_magic:
+    dd 0x32534451          ; "QDS2"
 
 %define BOOTINFO        0x8000
 %define E820_BUF        0x8100
@@ -78,7 +83,14 @@ start:
 
     call enable_a20
     call do_e820
+    cmp dword [0x0700], 0x43444251      ; "QBDC": CD memory boot marker
+    je .memory_boot
     call load_kernel
+    jmp .loaded
+.memory_boot:
+    mov dword [kernel_src], 0xFE00
+    call load_kernel_mem
+.loaded:
     call fill_bootinfo
     jmp enter_long_mode
 
@@ -262,6 +274,26 @@ load_kernel:
     mov si, msg_header
     jmp fatal
 
+; CD memory boot: the BIOS loaded the whole boot image at 0x7C00, so the
+; kernel header is at 0x7C00 + 64*512 = 0xFC00 and the kernel body at 0xFE00.
+; Nothing needs to be read through INT 13h; the body is copied to 1 MiB in
+; long mode (source 0xFE00 and destination 0x100000 do not overlap).
+load_kernel_mem:
+    cmp dword [0xFC00], 0x424B4D51      ; "QMKB"
+    jne .bad_header
+    cmp dword [0xFC00 + 4], 1           ; version
+    jne .bad_header
+    mov eax, [0xFC00 + 8]               ; kernel size in 512-byte sectors
+    test eax, eax
+    jz .bad_header
+    cmp eax, KERNEL_MAX_SECS
+    ja .bad_header
+    mov [kernel_sectors], ax
+    ret
+.bad_header:
+    mov si, msg_header
+    jmp fatal
+
 ; ------------------------------------------------------------ boot_info ----
 fill_bootinfo:
     mov dword [BOOTINFO + 0], BOOTINFO_MAGIC
@@ -396,8 +428,9 @@ long_mode_entry:
     mov rsp, STACK_TOP
     cld
 
-    ; copy kernel body from the low bounce buffer to physical 1 MiB
-    mov rsi, KERNEL_LOW
+    ; copy kernel body from the low bounce buffer (or 0xFE00 on CD boot) to
+    ; physical 1 MiB
+    mov rsi, [kernel_src]
     mov rdi, 0x100000
     movzx ecx, word [kernel_sectors]
     shl ecx, 7                      ; sectors * 512 / 4 dwords
@@ -429,6 +462,7 @@ dap:
     dq 0                            ; LBA
 
 boot_drive:     db 0
+kernel_src:     dq KERNEL_LOW
 last_err:       db 0
 last_dl:        db 0
 kernel_sectors: dw 0

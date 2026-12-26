@@ -299,6 +299,23 @@ All notable user-visible changes are recorded here. The format follows
   a Kconfig smoke step (drives `menuconfig`, checks the initrd size and
   boots the tiny image) and now runs `make defconfig && make clean && make`
   for the main build. New `docs/kconfig.md`.
+- Bootable El Torito CD image (M4 slice 3.1): new `tools/mkiso.py` wraps
+  the raw disk image in an ISO 9660 image with a single no-emulation boot
+  entry (boot image = the full `qiming.img`, load segment `0x07C0`,
+  `sector_count` = image sectors, load RBA 23). New `make iso` target (and a
+  `make img` alias for `make image`). SeaBIOS loads the whole image at
+  `0x7C00` without an INT 13h CD drive, so `boot/stage1.asm` now probes INT
+  13h with a one-sector read of LBA 1 and checks the stage2 magic at
+  `0x0700`; when unavailable it validates the "QDS2" magic at `0x7E00`,
+  copies stage2 backwards (overlapping ranges) to `0xA000` and sets a
+  "QBDC" memory-boot marker at `0x0700`. `boot/stage2.asm` starts with the
+  "QDS2" magic (entry now `0xA000 + 4`), reads the kernel header/body from
+  `0xFC00`/`0xFE00` in memory-boot mode and copies the body straight from
+  `0xFE00` to `0x100000` in long mode; a raw disk boot is unchanged
+  (161/160/159 checks still pass). CI gained an ISO boot smoke step
+  (`make iso`, `-cdrom build/qiming.iso -boot d`, checks the ramfs mount and
+  prompt); docs/boot-protocol.md documents the CD layout and memory-boot
+  path.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -362,6 +379,9 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Fixed
 
+- `vfs_rename_from` stored a raw NUL byte inside the `'\0'` character literal
+  (`t->name[0] = '<NUL>'`), which newer GCC builds flag with "null character(s)
+  preserved in literal"; the source now uses the escaped `'\0'`.
 - ATA PIO writes could fail transiently on a busy CI host, losing the first
   `write()` calls of an `echo` and leaving a phantom QFS table entry that
   reappeared after a reboot; `ata_rw` now delays, waits for the drive and

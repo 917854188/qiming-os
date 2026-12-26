@@ -6,14 +6,22 @@ describes what exists today; planned work is marked *planned*.
 ## Boot chain
 
 1. **stage1** (`boot/stage1.asm`, 512 bytes at LBA 0, loaded by the BIOS at
-   `0x7C00`): sets up segments/stack, reads 40 sectors (LBA 1..40) to linear
-   `0xA000` via INT 13h extensions (DAP), then far-jumps to `0x0A00:0x0000`.
+   `0x7C00`): sets up segments/stack and probes INT 13h with a one-sector
+   read of LBA 1 into `0x0700` (checking the stage2 magic "QDS2"). On a raw
+   disk it reads 40 sectors (LBA 1..40) to linear `0xA000` via INT 13h
+   extensions (DAP). On an El Torito no-emulation CD (SeaBIOS loads the whole
+   boot image at `0x7C00` without an INT 13h drive) it validates the "QDS2"
+   magic at `0x7E00`, copies stage2 backwards (overlapping ranges) to
+   `0xA000`, and sets a "QBDC" memory-boot marker at `0x0700`. It then
+   far-jumps to `0x0A00:0x0004` (stage2 starts with the 4-byte magic).
 2. **stage2** (`boot/stage2.asm`, linked `ORG 0xA000`): enables A20 via port
-   `0x92`, collects an E820 map (max 64 entries at `0x8100`), loads the kernel
-   boot header (LBA 64) and flat kernel body (LBA 65..) into a bounce buffer at
-   `0x10000`, writes `boot_info` at `0x8000`, builds 4-level page tables, enters
-   long mode, copies the kernel to physical `0x100000`, and jumps to
-   `0xFFFFFFFF80100000`.
+   `0x92`, collects an E820 map (max 64 entries at `0x8100`), and loads the
+   kernel boot header and flat kernel body either from LBA 64/65 into a bounce
+   buffer at `0x10000` (disk, `kernel_src = 0x10000`) or, in CD memory-boot
+   mode, straight from the BIOS-loaded image at `0xFC00`/`0xFE00`
+   (`kernel_src = 0xFE00`). It writes `boot_info` at `0x8000`, builds 4-level
+   page tables, enters long mode, copies the kernel from `kernel_src` to
+   physical `0x100000`, and jumps to `0xFFFFFFFF80100000`.
 3. **kernel entry** (`kernel/entry.asm`): sets the kernel boot stack, zeroes
    `.bss`, passes the physical `boot_info` pointer through the physmap
    (`0xFFFFFFFFC0008000`) to `kernel_main`, which never returns.
@@ -89,7 +97,9 @@ command ends with status 139 = SIGSEGV; the shell keeps running).
 `Makefile` builds `build/kernel.elf` / `kernel.bin` with freestanding C11 flags
 (`-mcmodel=kernel -mno-red-zone -mno-sse -mno-80387`, no stack protector),
 links at `0xFFFFFFFF80100000` (`kernel/linker.ld`), and `tools/mkimage.py`
-assembles the boot disk image. `tools/mkfs.py` builds the QFS1 data disk
+assembles the boot disk image. `make iso` runs `tools/mkiso.py` to wrap the
+disk image in an El Torito CD image (`build/qiming.iso`; `make img` is an
+alias for `make image`). `tools/mkfs.py` builds the QFS1 data disk
 (`build/data.img`); `make run` attaches it as the second IDE drive. It also
 builds the embedded ring-3 programs (`build/user/init.elf`,
 `build/user/hello.elf`, `build/user/sigtest.elf`, `build/user/heaptest.elf`,

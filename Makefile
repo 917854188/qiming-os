@@ -69,13 +69,15 @@ KERNEL_ASM := kernel/entry.asm kernel/interrupts.asm kernel/sysentry.asm kernel/
 KERNEL_OBJS := $(patsubst kernel/%.c,$(BUILD)/obj/%.o,$(KERNEL_C)) \
                $(patsubst kernel/%.asm,$(BUILD)/obj/%.o,$(KERNEL_ASM))
 
-.PHONY: all kernel boot image run test clean defconfig oldconfig menuconfig mrproper
+.PHONY: all kernel boot image img iso run test clean defconfig oldconfig menuconfig mrproper
 
 all: image
 
 kernel: $(BUILD)/kernel.bin
 boot: $(BUILD)/stage1.bin $(BUILD)/stage2.bin
 image: $(BUILD)/qiming.img $(BUILD)/data.img
+img: image
+iso: $(BUILD)/qiming.iso
 
 run: image
 	qemu-system-x86_64 -drive format=raw,file=$(BUILD)/qiming.img -m 256M \
@@ -212,6 +214,12 @@ $(BUILD)/stage2.bin: boot/stage2.asm
 
 $(BUILD)/qiming.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin tools/mkimage.py
 	$(PYTHON) tools/mkimage.py $@ $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin
+
+# Bootable El Torito CD image: wraps the raw disk image as a no-emulation
+# boot image (tools/mkiso.py). Boot it with "qemu-system-x86_64 -cdrom ...".
+$(BUILD)/qiming.iso: $(BUILD)/qiming.img tools/mkiso.py
+	@mkdir -p $(BUILD)
+	$(PYTHON) tools/mkiso.py $@ $(BUILD)/qiming.img
 
 # QFS1 data disk: attached as the second IDE disk (ata1) and mounted at /disk.
 $(BUILD)/data.img: tools/mkfs.py

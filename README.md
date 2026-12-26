@@ -56,10 +56,10 @@ user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
             jobtest.c (/bin/jobtest, stopping-signal and wait4 checks),
             fault.c (crash demo) with their linker script
 include/uapi/qiming/  public user/kernel ABI headers
-tools/      mkimage.py (disk image builder), mkinitrd.py (ramfs builder),
-            mkfs.py (QFS1 data disk image), mkpkg.py (`.qpk` package and
-            repository builder, used for the `/repo` demo), setup-server.sh
-            (dev box setup)
+tools/      mkimage.py (disk image builder), mkiso.py (El Torito CD image
+            builder), mkinitrd.py (ramfs builder), mkfs.py (QFS1 data disk
+            image), mkpkg.py (`.qpk` package and repository builder, used for
+            the `/repo` demo), setup-server.sh (dev box setup)
 scripts/    test.py (headless QEMU test suite), screenshot.sh (headless VGA
             capture), ppm2png.py (screenshot convert)
 docs/       architecture, boot protocol, syscall ABI, release and distro model
@@ -72,9 +72,14 @@ Development happens on a Linux machine (Debian/Ubuntu recommended). Run
 
 ```sh
 make            # build build/qiming.img and build/data.img (QFS1 data disk)
+make iso        # build build/qiming.iso, an El Torito CD wrapping qiming.img
 make run        # boot it in QEMU with both disks (serial output on the terminal)
 make test       # run the headless QEMU self-test suite
 ```
+
+The ISO boots with `qemu-system-x86_64 -cdrom build/qiming.iso -boot d`;
+stage1 detects the memory-loaded CD image and relocates stage2 without INT 13h
+(see [docs/boot-protocol.md](docs/boot-protocol.md)).
 
 `make defconfig` writes a default `.config`, `make menuconfig` toggles the
 five `Kconfig` symbols (`USERLAND`, `DEMO_REPO`, `EMBEDDED_TESTS`, `DEV`,

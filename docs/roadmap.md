@@ -174,8 +174,12 @@ and the kernel shell being replaced by `/bin/sh` running as pid 1 in ring
   `EMBEDDED_TESTS`/`DEV`/`QFS`, `scripts/kconfig.py`, `docs/kconfig.md`,
   a tiny build with a 3-file initrd and ~90 KB kernel, CI smoke step).
 - Loadable kernel modules (`.ko`), relocated ELF modules, module symbols.
-- `make iso` (El Torito) and `make img`; `distro/minimal/` example recipe
-  building kernel + userland rootfs + packages in one command.
+- `make iso` (El Torito) (**done, slice 3.1**: `tools/mkiso.py` wraps
+  `qiming.img` as a no-emulation boot image; stage1 falls back to the
+  BIOS-loaded CD image when INT 13h is unavailable and stage2 reads the
+  kernel from `0xFC00`/`0xFE00`; `make img` alias; CI ISO boot smoke step).
+  `distro/minimal/` example recipe building kernel + userland rootfs +
+  packages in one command.
 - Release engineering: `CHANGELOG.md`, signed `SHA256SUMS`, reproducible
   source tarball, CI release workflow, docs snapshot.
 - Tag **v0.1.0** and publish; ABI v1 + boot protocol v1 declared stable.
