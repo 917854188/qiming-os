@@ -9,11 +9,24 @@ PYTHON  := python3
 
 BUILD   := build
 
+# Kconfig-style configuration: .config (written by "make defconfig",
+# "make oldconfig" or "make menuconfig") is compiled into build/config.mk
+# and build/autoconf.h.  Without a .config file every symbol takes its
+# Kconfig default (all features enabled).
+CONFIG_FILE ?= .config
+-include $(BUILD)/config.mk
+CONFIG_USERLAND ?= y
+CONFIG_DEMO_REPO ?= y
+CONFIG_EMBEDDED_TESTS ?= y
+CONFIG_DEV ?= y
+CONFIG_QFS ?= y
+
 CFLAGS  := -std=gnu11 -ffreestanding -fno-pie -fno-pic -mcmodel=kernel \
            -march=x86-64 -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mno-80387 \
            -mno-avx -mno-avx2 \
            -fno-stack-protector -fno-asynchronous-unwind-tables \
-           -Wall -Wextra -Wno-unused-parameter -O2 -Ikernel -Iinclude/uapi
+           -Wall -Wextra -Wno-unused-parameter -O2 -Ikernel -Iinclude/uapi \
+           -include $(BUILD)/autoconf.h
 LDFLAGS := -nostdlib -z max-page-size=0x1000 -T kernel/linker.ld
 ASMFLAGS := -f elf64
 
@@ -31,10 +44,24 @@ USER_LDFLAGS := -nostdlib -static -z max-page-size=0x1000 --build-id=none -T use
 # the small programs built from this tree.
 USERLAND_DIR ?= ../qiming-userland
 USERLAND_PROGS := sh echo cat ls rm mkdir kill cp touch head tail wc grep sleep qpm mv uname
+USERLAND_BINS :=
+ifeq ($(CONFIG_USERLAND),y)
 ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)
 USERLAND_BINS := $(addprefix $(BUILD)/initrd/root/bin/,$(USERLAND_PROGS))
-else
-USERLAND_BINS :=
+endif
+endif
+
+# Ring-3 self-test programs, packed in the initrd when CONFIG_EMBEDDED_TESTS=y.
+TEST_PROGS := sigtest heaptest devtest sighandler jobtest
+EMBEDDED_TEST_BINS :=
+ifeq ($(CONFIG_EMBEDDED_TESTS),y)
+EMBEDDED_TEST_BINS := $(addprefix $(BUILD)/initrd/root/bin/,$(TEST_PROGS))
+endif
+
+# /repo demo package repository, packed when CONFIG_DEMO_REPO=y.
+REPO_BIN :=
+ifeq ($(CONFIG_DEMO_REPO),y)
+REPO_BIN := $(BUILD)/initrd/root/repo/pool/hello/hello-1.0.0-x86_64.qpk
 endif
 
 KERNEL_C   := $(wildcard kernel/*.c)
@@ -42,7 +69,7 @@ KERNEL_ASM := kernel/entry.asm kernel/interrupts.asm kernel/sysentry.asm kernel/
 KERNEL_OBJS := $(patsubst kernel/%.c,$(BUILD)/obj/%.o,$(KERNEL_C)) \
                $(patsubst kernel/%.asm,$(BUILD)/obj/%.o,$(KERNEL_ASM))
 
-.PHONY: all kernel boot image run test clean
+.PHONY: all kernel boot image run test clean defconfig oldconfig menuconfig mrproper
 
 all: image
 
@@ -61,7 +88,31 @@ test: image
 clean:
 	rm -rf $(BUILD)
 
-$(BUILD)/obj/%.o: kernel/%.c
+# Kconfig targets.  Editing .config makes build/config.mk out of date; the
+# rule below regenerates it (and build/autoconf.h) and clears the staged
+# initrd so files from a previous configuration do not survive.
+defconfig:
+	$(PYTHON) scripts/kconfig.py defconfig --config $(CONFIG_FILE)
+
+oldconfig:
+	$(PYTHON) scripts/kconfig.py oldconfig --config $(CONFIG_FILE)
+
+menuconfig:
+	$(PYTHON) scripts/kconfig.py menuconfig --config $(CONFIG_FILE)
+
+mrproper: clean
+	rm -f $(CONFIG_FILE)
+
+$(BUILD)/config.mk: Kconfig scripts/kconfig.py $(wildcard $(CONFIG_FILE))
+	@mkdir -p $(BUILD)
+	$(PYTHON) scripts/kconfig.py syncconfig --config $(CONFIG_FILE) --out $(BUILD)/config.mk --header $(BUILD)/autoconf.h
+	rm -rf $(BUILD)/initrd/root $(BUILD)/initrd.img
+
+$(BUILD)/autoconf.h: $(BUILD)/config.mk
+	@mkdir -p $(BUILD)
+	$(PYTHON) scripts/kconfig.py syncconfig --config $(CONFIG_FILE) --out $(BUILD)/config.mk --header $(BUILD)/autoconf.h
+
+$(BUILD)/obj/%.o: kernel/%.c $(BUILD)/config.mk $(BUILD)/autoconf.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -79,10 +130,11 @@ $(BUILD)/user/%.o: user/%.c include/uapi/qiming/syscall.h
 $(BUILD)/user/%.elf: $(BUILD)/user/%.o user/user.ld
 	$(LD) $(USER_LDFLAGS) -o $@ $<
 
-# Initrd contents: /sbin/init (the init ELF), /bin/hello (execve demo),
-# /bin/sigtest (signal/small-syscall check), /bin/heaptest (brk/mmap check),
-# /bin/devtest (/dev nodes and ioctl check), /bin/sighandler
-# (sigaction/sigreturn and Ctrl-C check) and /etc/motd.
+# Initrd contents: /sbin/init (the init ELF), /bin/hello (execve demo) and
+# /etc/motd, plus the self-test programs (/bin/sigtest, /bin/heaptest,
+# /bin/devtest, /bin/sighandler and /bin/jobtest) when CONFIG_EMBEDDED_TESTS=y,
+# the /repo demo repository when CONFIG_DEMO_REPO=y and the qiming-userland
+# programs when CONFIG_USERLAND=y and a built checkout is found.
 $(BUILD)/initrd/root/sbin/init: $(BUILD)/user/init.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
@@ -91,6 +143,7 @@ $(BUILD)/initrd/root/bin/hello: $(BUILD)/user/hello.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
 
+ifeq ($(CONFIG_EMBEDDED_TESTS),y)
 $(BUILD)/initrd/root/bin/sigtest: $(BUILD)/user/sigtest.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
@@ -110,11 +163,13 @@ $(BUILD)/initrd/root/bin/sighandler: $(BUILD)/user/sighandler.elf
 $(BUILD)/initrd/root/bin/jobtest: $(BUILD)/user/jobtest.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
+endif
 
 $(BUILD)/initrd/root/etc/motd:
 	@mkdir -p $(dir $@)
 	printf 'QimingOS 0.1.0 -- hello from the ramfs\n' > $@
 
+ifeq ($(CONFIG_DEMO_REPO),y)
 # Demo package repository for qpm: /repo/index.json + /repo/pool/hello/hello-1.0.0-x86_64.qpk
 # (docs/package-format.md). The payload is the /bin/hello ELF plus a text file.
 $(BUILD)/repo/hello.txt:
@@ -124,10 +179,12 @@ $(BUILD)/repo/hello.txt:
 $(BUILD)/initrd/root/repo/pool/hello/hello-1.0.0-x86_64.qpk: tools/mkpkg.py $(BUILD)/user/hello.elf $(BUILD)/repo/hello.txt
 	@mkdir -p $(dir $@)
 	$(PYTHON) tools/mkpkg.py $(BUILD)/initrd/root/repo hello 1.0.0 x86_64 "Example QimingOS package" $(BUILD)/user/hello.elf:usr/bin/qhello $(BUILD)/repo/hello.txt:usr/share/qhello.txt
+endif
 
-$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/bin/sigtest $(BUILD)/initrd/root/bin/heaptest $(BUILD)/initrd/root/bin/devtest $(BUILD)/initrd/root/bin/sighandler $(BUILD)/initrd/root/bin/jobtest $(BUILD)/initrd/root/etc/motd $(BUILD)/initrd/root/repo/pool/hello/hello-1.0.0-x86_64.qpk $(USERLAND_BINS)
+$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(EMBEDDED_TEST_BINS) $(BUILD)/initrd/root/etc/motd $(REPO_BIN) $(USERLAND_BINS)
 	$(PYTHON) tools/mkinitrd.py $@ $(BUILD)/initrd/root
 
+ifeq ($(CONFIG_USERLAND),y)
 ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)
 .PHONY: userland-build
 userland-build:
@@ -136,6 +193,7 @@ userland-build:
 $(BUILD)/initrd/root/bin/%: userland-build
 	@mkdir -p $(dir $@)
 	cp $(USERLAND_DIR)/build/$*.elf $@
+endif
 endif
 
 $(BUILD)/kernel.elf: $(KERNEL_OBJS) kernel/linker.ld

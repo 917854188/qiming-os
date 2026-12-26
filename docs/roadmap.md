@@ -169,7 +169,10 @@ and the kernel shell being replaced by `/bin/sh` running as pid 1 in ring
 ## M4 — Distribution readiness, v0.1.0
 
 - Kconfig-style configuration (`make defconfig`, `make oldconfig`,
-  `make menuconfig` scaffold), feature flags enabling tiny builds.
+  `make menuconfig` scaffold), feature flags enabling tiny builds
+  (**done, slice 3.0**: `Kconfig` with `USERLAND`/`DEMO_REPO`/
+  `EMBEDDED_TESTS`/`DEV`/`QFS`, `scripts/kconfig.py`, `docs/kconfig.md`,
+  a tiny build with a 3-file initrd and ~90 KB kernel, CI smoke step).
 - Loadable kernel modules (`.ko`), relocated ELF modules, module symbols.
 - `make iso` (El Torito) and `make img`; `distro/minimal/` example recipe
   building kernel + userland rootfs + packages in one command.

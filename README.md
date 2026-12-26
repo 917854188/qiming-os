@@ -76,6 +76,14 @@ make run        # boot it in QEMU with both disks (serial output on the terminal
 make test       # run the headless QEMU self-test suite
 ```
 
+`make defconfig` writes a default `.config`, `make menuconfig` toggles the
+five `Kconfig` symbols (`USERLAND`, `DEMO_REPO`, `EMBEDDED_TESTS`, `DEV`,
+`QFS`), `make oldconfig` keeps answers and adds new symbols, and
+`make mrproper` removes `.config` plus the build directory. With no
+`.config` every symbol takes its default (the full build); turning all five
+off gives a tiny build with a 3-file initrd and a ~90 KB kernel that boots
+to the kernel shell. See [docs/kconfig.md](docs/kconfig.md).
+
 `build/data.img` is a 512 KiB QFS1 filesystem attached as the second IDE disk
 (`ata1`) and mounted at `/disk` at boot. The kernel shell's `mkfs [DEV]` and
 `mount [DEV]` commands format/remount it; userland `rm`/`mkdir` and the file
@@ -84,6 +92,7 @@ syscalls operate on it through the VFS.
 Documentation:
 
 - [docs/architecture.md](docs/architecture.md) — design overview
+- [docs/kconfig.md](docs/kconfig.md) — kernel configuration (Kconfig, tiny builds)
 - [docs/boot-protocol.md](docs/boot-protocol.md) — boot chain and `boot_info`
 - [docs/syscall-abi.md](docs/syscall-abi.md) — user/kernel ABI (v1 draft, process, file and signal syscalls implemented)
 - [docs/open-source-model.md](docs/open-source-model.md) — releases, distributions,

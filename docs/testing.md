@@ -232,9 +232,13 @@ at the top of `boot/stage2.asm` when debugging boot problems.
 
 `.github/workflows/ci.yml` checks out the `917854188/qiming-userland`
 repository next to the kernel (into `qiming-userland/`, with
-`USERLAND_DIR=qiming-userland`), runs `make` and `scripts/test.py` (at 2 GiB
+`USERLAND_DIR=qiming-userland`), runs a Kconfig smoke test (drives
+`make menuconfig` non-interactively to turn all symbols off, builds, checks
+the initrd is under 60 KB and boots the tiny image to the kernel shell),
+then `make defconfig && make clean && make` and `scripts/test.py` (at 2 GiB
 and 1.5 GiB guest RAM) on every push to `main` and every pull request, and
-uploads the built image as an artifact.
+uploads the built image as an artifact. See `docs/kconfig.md` for the
+configuration symbols.
 Other hosts (Gitee, GitLab, self-hosted) can reuse the same two commands after
 cloning `qiming-userland` beside the kernel tree.
 

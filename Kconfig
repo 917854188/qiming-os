@@ -1,0 +1,55 @@
+# QimingOS configuration
+#
+# This file describes the build-time configuration symbols.  Edit .config
+# with "make defconfig" (defaults), "make oldconfig" (add new symbols and
+# update existing ones) or "make menuconfig" (line-based menu); "make" turns
+# .config into build/config.mk and build/autoconf.h.  Without a .config file
+# every symbol takes its default below.
+
+mainmenu "QimingOS configuration"
+
+config USERLAND
+	bool "Ship the qiming-userland programs in the initrd"
+	default y
+	help
+	  When y and a built qiming-userland checkout is found in USERLAND_DIR
+	  (default ../qiming-userland), the initrd ships /bin/sh, /bin/echo,
+	  /bin/cat, /bin/ls, /bin/rm, /bin/mkdir, /bin/kill, /bin/cp,
+	  /bin/touch, /bin/head, /bin/tail, /bin/wc, /bin/grep, /bin/sleep,
+	  /bin/qpm, /bin/mv and /bin/uname.  When n the initrd only contains
+	  the programs built from this tree.
+
+config DEMO_REPO
+	bool "Embed the /repo demo package repository (qpm demo)"
+	default y
+	help
+	  Builds the hello-1.0.0 package with tools/mkpkg.py and packs
+	  /repo/index.json and /repo/pool/hello/hello-1.0.0-x86_64.qpk into the
+	  initrd (docs/package-format.md).  Disable for a smaller image.
+
+config EMBEDDED_TESTS
+	bool "Embed the ring-3 self-test programs in the initrd"
+	default y
+	help
+	  Ships /bin/sigtest, /bin/heaptest, /bin/devtest, /bin/sighandler and
+	  /bin/jobtest in the initrd.  The QEMU self-test suite
+	  (scripts/test.py) needs them; disable for a distribution image.
+
+config DEV
+	bool "Create the /dev character-device nodes at boot"
+	default y
+	help
+	  Calls vfs_dev_init() during boot, creating /dev/null, /dev/zero,
+	  /dev/console, /dev/tty, /dev/tty0, /dev/ttyS0, /dev/kbd0 and
+	  /dev/mem (docs/syscall-abi.md).  When n those paths do not exist;
+	  the device code stays compiled because the console descriptors still
+	  use it.
+
+config QFS
+	bool "Mount the QFS1 persistent filesystem at /disk"
+	default y
+	help
+	  Calls qfs_init() during boot, validating the QFS1 superblock on the
+	  second IDE disk (ata1, build/data.img) and mounting it at /disk.
+	  When n the /disk mount point is not created; the QFS1 driver stays
+	  compiled so images can still be written with tools/mkfs.py.

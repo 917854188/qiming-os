@@ -31,8 +31,23 @@ jobs:
           nasm -v
           qemu-system-x86_64 --version | head -1
 
+      - name: Kconfig smoke test (tiny configuration)
+        run: |
+          printf '1\n2\n3\n4\n5\ns\n' | make menuconfig
+          cat .config
+          make
+          test "$(stat -c %s build/initrd.img)" -lt 60000
+          timeout 10 qemu-system-x86_64 -drive format=raw,file=build/qiming.img \
+            -drive format=raw,file=build/data.img,index=1,if=ide -m 2048M \
+            -display none -serial stdio -monitor none -no-reboot > /tmp/tiny.log 2>&1 || true
+          grep -q "ramfs mounted at / (3 files" /tmp/tiny.log
+          grep -q "qiming> " /tmp/tiny.log
+
       - name: Build kernel and image
-        run: make
+        run: |
+          make defconfig
+          make clean
+          make
 
       - name: Run QEMU self-test suite (2 GiB)
         run: python3 scripts/test.py

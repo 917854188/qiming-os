@@ -279,6 +279,26 @@ All notable user-visible changes are recorded here. The format follows
   stopped again), `bg` printing `[N] CMD &`, a foreground command stopped by
   Ctrl-Z becoming a job, and the shell ignoring `SIGINT`/`SIGTSTP` so Ctrl-C
   and Ctrl-Z affect only the foreground program.
+- Kconfig-style configuration and tiny builds (M4 slice 3.0): new
+  `Kconfig` declares five bool symbols (`USERLAND`, `DEMO_REPO`,
+  `EMBEDDED_TESTS`, `DEV`, `QFS`, all default `y`) and
+  `scripts/kconfig.py` implements `defconfig`, `oldconfig`, a
+  line-oriented `menuconfig` and `syncconfig` (emitting `build/config.mk`
+  and `build/autoconf.h`). New Makefile targets `defconfig`, `oldconfig`,
+  `menuconfig` and `mrproper`; `build/config.mk` is included automatically
+  and regenerated (clearing the staged initrd) when `.config`, `Kconfig`
+  or the script changes. `CONFIG_USERLAND` gates the qiming-userland
+  programs in the initrd, `CONFIG_DEMO_REPO` the `/repo` demo repository,
+  `CONFIG_EMBEDDED_TESTS` the five ring-3 self-test programs, `CONFIG_DEV`
+  the `/dev` nodes (`vfs_dev_init()`) and `CONFIG_QFS` the `/disk` mount
+  (`qfs_init()`). Without a `.config` every symbol takes its default, so
+  the default build is unchanged (27 initrd files, 161 checks). All
+  symbols off gives a tiny build: 3 initrd files (`/sbin/init`,
+  `/bin/hello`, `/etc/motd`), a 90 KB kernel and a boot straight to the
+  kernel shell; `USERLAND`/`DEV`/`QFS` off keeps 10 initrd files. CI gained
+  a Kconfig smoke step (drives `menuconfig`, checks the initrd size and
+  boots the tiny image) and now runs `make defconfig && make clean && make`
+  for the main build. New `docs/kconfig.md`.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,

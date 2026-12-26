@@ -82,7 +82,7 @@ command ends with status 139 = SIGSEGV; the shell keeps running).
   `-EPERM`), keyboard and TTY input paths, other `ioctl` requests.
 - More userland in `qiming-userland`: the shell running as pid 1 in ring 3
   instead of the kernel shell, utilities (`mv`, `ln`), an editor.
-- Kernel modules, Kconfig-style configuration, SMP, networking.
+- Loadable kernel modules, SMP, networking.
 
 ## Build
 
@@ -107,6 +107,15 @@ up to four stages, `<`/`>`/`>>` redirections, quoting and job control
 builds the demo repository `/repo` that is packed into the initrd, packs the
 ramfs image with `tools/mkinitrd.py` and embeds the ELFs and the initrd in the
 kernel via `kernel/userprog.asm` (`initrd_start`/`initrd_end`).
+`Kconfig` and `scripts/kconfig.py` drive an optional `.config` (see
+[docs/kconfig.md](docs/kconfig.md)): `make defconfig`, `make oldconfig`,
+`make menuconfig` and `make mrproper`; the generated `build/config.mk` and
+`build/autoconf.h` gate `CONFIG_USERLAND` (userland programs in the initrd),
+`CONFIG_DEMO_REPO` (the `/repo` demo), `CONFIG_EMBEDDED_TESTS` (the five
+ring-3 self-tests), `CONFIG_DEV` (`vfs_dev_init()`) and `CONFIG_QFS`
+(`qfs_init()`). Defaults leave the default build unchanged (27 files); a
+tiny `.config` with all symbols off yields 3 initrd files and a ~90 KB
+kernel.
 `scripts/test.py` boots the images headless in QEMU and drives the serial
 shell; it copies `build/data.img` to a temporary file and attaches it as the
 second disk, then reboots a second session on the same copy to verify
