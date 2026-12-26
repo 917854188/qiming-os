@@ -41,4 +41,7 @@ int blk_write(struct blockdev *dev, u64 lba, u32 count, const void *buf);
 /* Probe the legacy ATA PIO controller and register attached hard disks. */
 void ata_probe(void);
 
+/* Probe the AHCI controller and register attached SATA disks ("ahci0"..). */
+void ahci_probe(void);
+
 #endif /* QK_BLK_H */

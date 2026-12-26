@@ -65,6 +65,35 @@ int pci_find(u16 vendor, u16 device, u8 *bus, u8 *dev, u8 *fn)
     return -1;
 }
 
+int pci_find_class(u8 base_class, u8 subclass, u8 progif,
+                   u8 *bus, u8 *dev, u8 *fn)
+{
+    for (u8 b = 0; b < 8; b++) {
+        for (u8 d = 0; d < 32; d++) {
+            for (u8 f = 0; f < 8; f++) {
+                u32 id = pci_read32(b, d, f, 0);
+                if (id == 0xFFFFFFFFu)
+                    break;
+                u32 cls = pci_read32(b, d, f, 0x08) >> 8;
+                if (((cls >> 16) & 0xFFu) == base_class &&
+                    ((cls >> 8) & 0xFFu) == subclass &&
+                    (cls & 0xFFu) == progif) {
+                    if (bus)
+                        *bus = b;
+                    if (dev)
+                        *dev = d;
+                    if (fn)
+                        *fn = f;
+                    return 0;
+                }
+                if (f == 0 && !(pci_read32(b, d, 0, 0x0C) & 0x00800000u))
+                    break; /* not a multifunction device */
+            }
+        }
+    }
+    return -1;
+}
+
 const char *pci_class_name(u32 class_reg)
 {
     u32 base = class_reg >> 24;

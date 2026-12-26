@@ -559,6 +559,29 @@ All notable user-visible changes are recorded here. The format follows
   up`, the DHCP lease, `net` status and `ping 10.0.2.2` (four new checks);
   the suite reports 207/206/205 checks at 2048M/1536M/1024M (the initrd is
   unchanged: 38 files, 15 without userland, 6 tiny; minimal distro 32 files).
+- AHCI SATA controller and a fourth QEMU session (M5 slice 5.8): new
+  `kernel/ahci.c`/`ahci.h` implement a polled AHCI driver found through a new
+  `pci_find_class(base, subclass, progif)` helper in `pci.c` (`01/06/01`).
+  The driver enables memory space and bus mastering, maps the 4 KiB ABAR at
+  `AHCI_MMIO_BASE` (a shared high-half window directly after the 32 KiB
+  network MMIO area in `layout.h`), sets `GHC.AE`, walks the implemented
+  ports (`CAP.NP`, `PI`), powers up each port with a present device, allocates
+  one page for the command list/FIS/command table and registers disks as
+  `ahci0`, `ahci1`, ... after an IDENTIFY DEVICE (`0xEC`) for the model string
+  and the 48-bit LBA sector count. Reads and writes use `READ DMA EXT`
+  (`0x25`) / `WRITE DMA EXT` (`0x35`) plus `FLUSH CACHE EXT` (`0xEA`) through
+  command slot 0 with one PRDT entry and a shared 4 KiB DMA buffer (up to 8
+  sectors per command, chunked for larger transfers), with interrupts masked
+  while each polled command runs. `blk_init()` probes ATA and then AHCI;
+  `qfs_init()` mounts a QFS1 disk on `ahci0` the same way as `ata1`
+  (`qfs: mounted ahci0 at /disk`). `scripts/test.py` adds a fourth QEMU
+  session with `-device ich9-ahci,id=ahci -device
+  ide-hd,drive=ahcidisk,bus=ahci.0` over a copy of the populated QFS1 disk and
+  checks the `ahci0`/block-layer boot lines, the QFS1 mount, `lsblk`,
+  `blkread ahci0 0` (QFS1 magic), a file persisted from the earlier sessions
+  and a write/read-back round trip (six new checks); the suite reports
+  213/212/211 checks at 2048M/1536M/1024M (the initrd is unchanged: 38 files,
+  15 without userland, 6 tiny; minimal distro 32 files).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -638,9 +661,11 @@ All notable user-visible changes are recorded here. The format follows
   service(s) found)`) and `btrfcomm` (`bt: rfcomm: DLCI 2 (channel 1) up`,
   `bt: rfcomm: echoed "hello-bt" (8 bytes)`); a third QEMU session with
   `-device rtl8139` checks the RTL8139 boot line, DHCP, `net` status and
-  `ping 10.0.2.2`;
-  defaults to `-m 2048M` (207 checks; `QEMU_MEM=1536M` gives 206,
-  `QEMU_MEM=1024M` gives 205), and CI runs the 2048M and 1536M matrices.
+  `ping 10.0.2.2`; a fourth QEMU session with `-device ich9-ahci` checks
+  the `ahci0` boot lines, the QFS1 mount on `ahci0`, `lsblk`, `blkread`,
+  a persistent file and a write/read-back round trip;
+  defaults to `-m 2048M` (213 checks; `QEMU_MEM=1536M` gives 212,
+  `QEMU_MEM=1024M` gives 211), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
   `/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`,

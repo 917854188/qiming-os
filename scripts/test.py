@@ -31,7 +31,8 @@ QEMU_MEM = os.environ.get("QEMU_MEM", "2048M")
 
 
 class Session:
-    def __init__(self, mem=None, disk=None, hostfwd=None, nic=None):
+    def __init__(self, mem=None, disk=None, hostfwd=None, nic=None,
+                 ahci_disk=None):
         cmd = [
             QEMU,
             "-drive", "format=raw,file=" + IMAGE,
@@ -39,6 +40,13 @@ class Session:
         if disk:
             # Second IDE disk (ata1) carrying a QFS1 filesystem.
             cmd += ["-drive", "format=raw,file=" + disk + ",index=1,if=ide"]
+        if ahci_disk:
+            # SATA disk behind an AHCI controller (M5 slice 5.8).
+            cmd += [
+                "-drive", "if=none,id=ahcidisk,format=raw,file=" + ahci_disk,
+                "-device", "ich9-ahci,id=ahci",
+                "-device", "ide-hd,drive=ahcidisk,bus=ahci.0",
+            ]
         if hostfwd:
             # Forward a host TCP port to a guest listening socket (used by
             # the tcpserv checks, M5 slice 5.3).
@@ -1348,6 +1356,45 @@ def main():
     finally:
         if not keep:
             s3.close()
+
+    # Fourth QEMU boot: the AHCI SATA driver (M5 slice 5.8).  The disk is a
+    # copy of the QFS1 image populated by the earlier sessions, attached
+    # behind an ICH9 AHCI controller instead of the legacy IDE one.
+    ahci_fd, ahci_disk = tempfile.mkstemp(prefix="qiming-ahci-", suffix=".img")
+    os.close(ahci_fd)
+    shutil.copyfile(data_disk, ahci_disk)
+    s4 = Session(ahci_disk=ahci_disk)
+    try:
+        end4 = s4.wait_prompt(BOOT_TIMEOUT)
+        boot4 = s4.snapshot()[:end4].decode(errors="replace")
+        s4.cursor = end4 + len(PROMPT.encode())
+        check("ahci: SATA disk registered as ahci0",
+              "[ ok ] ahci: port 0:" in boot4
+              and "ahci0 (1024 sectors)" in boot4
+              and "[ ok ] block: 3 devices:" in boot4, boot4)
+        check("ahci: QFS1 filesystem on ahci0 mounts at /disk",
+              "[ ok ] qfs: mounted ahci0 at /disk" in boot4, boot4)
+        out = s4.command("lsblk", timeout=10.0)
+        check("ahci: lsblk lists ahci0",
+              "ahci0" in out and "1024" in out, out)
+        out = s4.command("blkread ahci0 0", timeout=10.0)
+        check("ahci: blkread reads the QFS1 superblock through AHCI",
+              "sector 0: 51 46 53 31" in out, out)
+        out = s4.command("run /bin/cat /disk/kept.txt", timeout=15.0)
+        check("ahci: persistent QFS1 file readable from the SATA disk",
+              "moved" in out and "exited with status 0" in out, out)
+        out = s4.command(
+            'run /bin/sh -c "echo ahci-ok > /disk/ahci.txt; '
+            'cat /disk/ahci.txt"', timeout=15.0)
+        check("ahci: QFS1 write and read back on the SATA disk",
+              "ahci-ok" in out and "exited with status 0" in out, out)
+    finally:
+        if not keep:
+            s4.close()
+            try:
+                os.unlink(ahci_disk)
+            except OSError:
+                pass
 
     if not keep:
         try:

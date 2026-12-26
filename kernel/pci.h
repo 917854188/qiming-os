@@ -13,6 +13,10 @@ void pci_write16(u8 bus, u8 dev, u8 fn, u8 off, u16 val);
 /* Find the first function with the given vendor/device id. Returns 0 on hit. */
 int pci_find(u16 vendor, u16 device, u8 *bus, u8 *dev, u8 *fn);
 
+/* Find the first function with the given class/subclass/prog-if. Returns 0 on hit. */
+int pci_find_class(u8 base_class, u8 subclass, u8 progif,
+                   u8 *bus, u8 *dev, u8 *fn);
+
 /* Human-readable class name for the top byte of the class register. */
 const char *pci_class_name(u32 class_reg);
 

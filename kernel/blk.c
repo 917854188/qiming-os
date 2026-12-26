@@ -90,6 +90,7 @@ void blk_init(void)
     blk_register(&ram0);
 
     ata_probe();
+    ahci_probe();
 
     kprintf("[ ok ] block: %d devices:", ndevs);
     for (int i = 0; i < ndevs; i++)

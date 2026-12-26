@@ -27,6 +27,8 @@
  * running under its own address space. */
 #define PCI_MMIO_BASE      0xFFFFFF8200000000ULL
 #define PCI_MMIO_SIZE      (32ULL * 1024ULL)
+#define AHCI_MMIO_BASE     (PCI_MMIO_BASE + PCI_MMIO_SIZE)
+#define AHCI_MMIO_SIZE     (4ULL * 1024ULL)
 
 #define KERNEL_LOAD_PHYS   0x100000ULL
 #define BOOTINFO_PHYS      0x8000ULL
