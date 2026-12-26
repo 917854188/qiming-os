@@ -25,7 +25,11 @@
  *                  u32  start      first data block (absolute LBA)
  *                  u32  blocks     allocated contiguous data blocks
  *                  u32  used       1 when the entry is in use
- *                  u8   reserved[16]
+ *                  u16  mode       permission bits (0 = default 0644)
+ *                  u16  uid        owner user id
+ *                  u16  gid        owner group id
+ *                  u16  pad
+ *                  u8   reserved[8]
  *   LBA 9..      data area: files are stored in contiguous runs of sectors
  *
  * The kernel keeps the table in memory and writes it back synchronously on
@@ -69,5 +73,6 @@ int qfs_file_store(const char *name, const u8 *data, u64 size);
 int qfs_file_truncate(const char *name);
 int qfs_file_remove(const char *name);
 int qfs_file_rename(const char *old_name, const char *new_name);
+int qfs_file_set_attr(const char *name, u16 mode, u16 uid, u16 gid);
 
 #endif /* QK_QFS_H */

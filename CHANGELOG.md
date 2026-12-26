@@ -462,6 +462,30 @@ All notable user-visible changes are recorded here. The format follows
   exit status (3 new checks).  The initrd now holds 32 files (13 without
   userland, 5 with every Kconfig symbol off) and the minimal distro recipe
   27 files; the test suite reports 190/189/188 checks at 2048M/1536M/1024M.
+- Multi-user permissions (M5 slice 5.4): each VFS node now carries a 12-bit
+  mode and an owner (`uid`/`gid`), stored in the QFS1 entry table (the 16
+  reserved bytes hold `u16 mode, uid, gid, pad` plus 8 reserved bytes;
+  entries written by older images read as 0644/0:0).  The kernel starts
+  processes with root credentials (0:0); `fork`/`execve` inherit them and
+  set-user-ID (04000) / set-group-ID (02000) program bits apply on `execve`
+  (`/bin/su` is 04755 root).  Access checks apply the owner/group/other bits
+  (root bypass) in `open`/`openat` (read needs `r`, write needs `w`, creating
+  or truncating needs write on the parent, new files take the caller as
+  owner), `execve` (needs `x`), `chdir` (search), `getdents64` (read),
+  `mkdir`, `unlink` and `rename` (write+search on the parent); directories
+  default to 0755, files to 0644, `/dev` nodes to 0666, and initrd `/bin`
+  and `/sbin` files to 0755.  New syscalls 42 `getuid`, 43 `getgid`,
+  44 `setuid`, 45 `setgid`, 46 `chmod`, 47 `chown` (root may switch uid/gid
+  freely, others only keep their own ids; `chmod` is owner or root; `chown`
+  is root only and `-1` keeps a field); `struct qk_stat` gains `st_uid` and
+  `st_gid` and `stat`/`fstat` report the node's mode and owner.  The initrd
+  adds `/etc/passwd` (`root` 0:0 and `user` 1000:1000) and the embedded
+  `/bin/permtest` (five permission checks, `permtest: 5 passed, 0 failed`);
+  the userland gains `id`, `chmod`, `chown`, the setuid-root `su`
+  (`su [USER] [CMD...]`, `su --print-ids`) and `ls -l` prints mode, uid, gid
+  and size; the initrd now holds 38 files (15 without userland, 6 with every
+  Kconfig symbol off) and the minimal distro recipe 32 files; the test suite
+  reports 196/195/194 checks at 2048M/1536M/1024M.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -522,19 +546,28 @@ All notable user-visible changes are recorded here. The format follows
   DNS server, and `wget http://host:PORT/hello.txt` saved to `/dlhost.txt`
   and read back with `cat /dlhost.txt`), and `tcpserv 18080` accepts a host
   connection through a QEMU host port forward (`hostfwd=...-:18080`), echoes
-  `ping over tcp` back to the host and exits 0;
-  defaults to `-m 2048M` (190 checks; `QEMU_MEM=1536M` gives 189,
-  `QEMU_MEM=1024M` gives 188), and CI runs the 2048M and 1536M matrices.
+  `ping over tcp` back to the host and exits 0; multi-user permissions are
+  checked with `run /bin/permtest` (`permtest: 5 passed, 0 failed`),
+  `run /bin/id` (`uid=0(root) gid=0(root)`), `sh -c "echo x > /uf.txt;
+  chmod 600 /uf.txt; chown 1000:1000 /uf.txt; ls -l /uf.txt"`
+  (`-rw------- 1000 1000        3  /uf.txt`), `run /bin/su user /bin/id`
+  (`uid=1000(user) gid=1000(user)`), `su user /bin/chmod 600 /etc/motd`
+  (`operation not permitted`, exit 1) and `su user /bin/cat /etc/passwd`
+  (exit 0);
+  defaults to `-m 2048M` (196 checks; `QEMU_MEM=1536M` gives 195,
+  `QEMU_MEM=1024M` gives 194), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
-  `/etc/hosts`, `/etc/motd`, `/lib/modules/hello.ko` (the example loadable module) plus
+  `/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`,
+  `/lib/modules/hello.ko` (the example loadable module) plus
   `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
   `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`, `/bin/wc`,
   `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv`, `/bin/uname`,
-  `/bin/wget` and `/bin/tcpserv` when `qiming-userland` is present, plus the
-  demo repository `/repo/index.json` and `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (32
-  files; the boot log reports `ramfs mounted at / (32 files, ...)`, or 13
-  without the userland checkout, or 5 with every Kconfig symbol off).
+  `/bin/wget`, `/bin/tcpserv`, `/bin/id`, `/bin/chmod`, `/bin/chown` and
+  `/bin/su` when `qiming-userland` is present, plus the
+  demo repository `/repo/index.json` and `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (38
+  files; the boot log reports `ramfs mounted at / (38 files, ...)`, or 15
+  without the userland checkout, or 6 with every Kconfig symbol off).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `tools/mkfs.py` QFS1 data disk image builder,
   `tools/mkpkg.py` `.qpk`/repository builder (the `/repo` demo),
@@ -627,7 +660,7 @@ All notable user-visible changes are recorded here. The format follows
   only the file's `size` bytes).
 - `scripts/test.py`: two truncation checks compared against literal
   backslash-`r`-backslash-`n` instead of CRLF; the ramfs boot check now
-  accepts 4, 5, 7, 8, 10, 11, 12, 18, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 or 32 files
+  accepts 4, 5, 7, 8, 10, 11, 12, 18, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32 or 38 files
   so the boot checks run in every configuration.
 - `scripts/test.py` required a particular interleaving of the two `demo`
   threads (`demo1 step 2` before `demo2 step 4`); under timer preemption

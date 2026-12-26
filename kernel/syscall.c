@@ -320,20 +320,41 @@ static i64 sys_openat(u64 dirfd, u64 upath, u64 flags, u64 mode)
         }
     }
 
+    u32 uid = proc_current_uid();
+    u32 gid = proc_current_gid();
+    int need = 0;
+    if (acc == QK_O_RDONLY || acc == QK_O_RDWR)
+        need |= VFS_ACCESS_R;
+    if (acc == QK_O_WRONLY || acc == QK_O_RDWR)
+        need |= VFS_ACCESS_W;
+    if (fl & QK_O_TRUNC)
+        need |= VFS_ACCESS_W;
+
     struct vfs_node *node = vfs_lookup_from(base, path);
     if (!node) {
         if (!(fl & QK_O_CREAT))
             return -QK_ENOENT;
+        int pr = vfs_parent_access_from(base, path, uid, gid,
+                                        VFS_ACCESS_W | VFS_ACCESS_X);
+        if (pr != 0)
+            return pr;
         node = vfs_create_file_from(base, path, false);
         if (!node)
             return -QK_ENOSPC;
+        vfs_set_attr(node, 0644, uid, gid);
     } else if (node->type == VFS_TYPE_DIR) {
         if (acc != QK_O_RDONLY || (fl & (QK_O_CREAT | QK_O_TRUNC | QK_O_APPEND)))
             return -QK_EISDIR;
-    } else if (node->type == VFS_TYPE_FILE && (fl & QK_O_TRUNC)) {
-        node = vfs_create_file_from(base, path, true);
-        if (!node)
-            return -QK_EIO;
+        if (!vfs_access_node(node, uid, gid, VFS_ACCESS_R))
+            return -QK_EACCES;
+    } else {
+        if (!vfs_access_node(node, uid, gid, need))
+            return -QK_EACCES;
+        if (node->type == VFS_TYPE_FILE && (fl & QK_O_TRUNC)) {
+            node = vfs_create_file_from(base, path, true);
+            if (!node)
+                return -QK_EIO;
+        }
     }
 
     return proc_fd_alloc(node, fl);
@@ -411,14 +432,16 @@ static i64 sys_getdents64(u64 fd, u64 ubuf, u64 count);
 static void fill_stat(struct vfs_node *node, struct qk_stat *st)
 {
     memset(st, 0, sizeof(*st));
+    st->st_uid = node->uid;
+    st->st_gid = node->gid;
     if (node->type == VFS_TYPE_DIR) {
-        st->st_mode = QK_S_IFDIR | 0755;
+        st->st_mode = QK_S_IFDIR | (node->mode & 07777);
         st->st_size = 0;
     } else if (node->type == VFS_TYPE_DEV) {
-        st->st_mode = QK_S_IFCHR | 0666;
+        st->st_mode = QK_S_IFCHR | (node->mode & 07777);
         st->st_size = 0;
     } else {
-        st->st_mode = QK_S_IFREG | 0644;
+        st->st_mode = QK_S_IFREG | (node->mode & 07777);
         st->st_size = node->size;
     }
 }
@@ -517,6 +540,9 @@ static i64 sys_chdir(u64 upath)
         return -QK_ENOENT;
     if (node->type != VFS_TYPE_DIR)
         return -QK_ENOTDIR;
+    if (!vfs_access_node(node, proc_current_uid(), proc_current_gid(),
+                         VFS_ACCESS_X))
+        return -QK_EACCES;
     proc_set_cwd(node);
     return 0;
 }
@@ -541,7 +567,19 @@ static i64 sys_mkdir(u64 upath)
     struct vfs_node *cur = proc_cwd();
     if (!cur)
         cur = vfs_root();
-    return vfs_mkdir_from(cur, path);
+    u32 uid = proc_current_uid();
+    u32 gid = proc_current_gid();
+    int pr = vfs_parent_access_from(cur, path, uid, gid,
+                                    VFS_ACCESS_W | VFS_ACCESS_X);
+    if (pr != 0)
+        return pr;
+    int r2 = vfs_mkdir_from(cur, path);
+    if (r2 != 0)
+        return r2;
+    struct vfs_node *n = vfs_lookup_from(cur, path);
+    if (n)
+        vfs_set_attr(n, 0755, uid, gid);
+    return 0;
 }
 
 static i64 sys_unlink(u64 upath)
@@ -553,6 +591,11 @@ static i64 sys_unlink(u64 upath)
     struct vfs_node *cur = proc_cwd();
     if (!cur)
         cur = vfs_root();
+    int pr = vfs_parent_access_from(cur, path, proc_current_uid(),
+                                    proc_current_gid(),
+                                    VFS_ACCESS_W | VFS_ACCESS_X);
+    if (pr != 0)
+        return pr;
     return vfs_unlink_from(cur, path);
 }
 
@@ -569,7 +612,61 @@ static i64 sys_rename(u64 uoldpath, u64 unewpath)
     struct vfs_node *cur = proc_cwd();
     if (!cur)
         cur = vfs_root();
+    u32 uid = proc_current_uid();
+    u32 gid = proc_current_gid();
+    int pr = vfs_parent_access_from(cur, oldpath, uid, gid,
+                                    VFS_ACCESS_W | VFS_ACCESS_X);
+    if (pr != 0)
+        return pr;
+    pr = vfs_parent_access_from(cur, newpath, uid, gid,
+                                VFS_ACCESS_W | VFS_ACCESS_X);
+    if (pr != 0)
+        return pr;
     return vfs_rename_from(cur, oldpath, newpath);
+}
+
+static i64 sys_getuid(void)
+{
+    return (i64)proc_current_uid();
+}
+
+static i64 sys_getgid(void)
+{
+    return (i64)proc_current_gid();
+}
+
+static i64 sys_setuid(u64 uid)
+{
+    return proc_set_uid((u32)uid);
+}
+
+static i64 sys_setgid(u64 gid)
+{
+    return proc_set_gid((u32)gid);
+}
+
+static i64 sys_chmod(u64 upath, u64 mode)
+{
+    char path[VFS_PATH_MAX];
+    int r = copy_string_from_user(path, upath, sizeof(path));
+    if (r != 0)
+        return r;
+    struct vfs_node *cur = proc_cwd();
+    if (!cur)
+        cur = vfs_root();
+    return vfs_chmod_from(cur, path, (u32)mode, proc_current_uid());
+}
+
+static i64 sys_chown(u64 upath, u64 uid, u64 gid)
+{
+    char path[VFS_PATH_MAX];
+    int r = copy_string_from_user(path, upath, sizeof(path));
+    if (r != 0)
+        return r;
+    struct vfs_node *cur = proc_cwd();
+    if (!cur)
+        cur = vfs_root();
+    return vfs_chown_from(cur, path, (u32)uid, (u32)gid, proc_current_uid());
 }
 
 static i64 sys_uname(u64 ubuf)
@@ -906,6 +1003,24 @@ void syscall_dispatch(trap_frame_t *tf)
         break;
     case QK_SYS_accept:
         ret = sock_sys_accept(a1, a2, a3);
+        break;
+    case QK_SYS_getuid:
+        ret = sys_getuid();
+        break;
+    case QK_SYS_getgid:
+        ret = sys_getgid();
+        break;
+    case QK_SYS_setuid:
+        ret = sys_setuid(a1);
+        break;
+    case QK_SYS_setgid:
+        ret = sys_setgid(a1);
+        break;
+    case QK_SYS_chmod:
+        ret = sys_chmod(a1, a2);
+        break;
+    case QK_SYS_chown:
+        ret = sys_chown(a1, a2, a3);
         break;
     case QK_SYS_fork:
         ret = sys_fork(tf);

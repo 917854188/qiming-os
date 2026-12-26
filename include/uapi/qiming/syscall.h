@@ -54,6 +54,12 @@
 #define QK_SYS_gethostbyname 39
 #define QK_SYS_listen      40
 #define QK_SYS_accept      41
+#define QK_SYS_getuid      42
+#define QK_SYS_getgid      43
+#define QK_SYS_setuid      44
+#define QK_SYS_setgid      45
+#define QK_SYS_chmod       46
+#define QK_SYS_chown       47
 
 /* Error numbers.  System calls return -errno in RAX when they fail. */
 #define QK_EPERM            1
@@ -137,6 +143,24 @@
 #define QK_S_IFCHR 0020000
 #define QK_S_IFIFO 0010000
 #define QK_S_IFSOCK 0140000
+
+/* Permission bits of st_mode (the low 12 bits).  setuid/setgid bits are
+ * honoured by execve() (M5 slice 5.4). */
+#define QK_S_ISUID 04000
+#define QK_S_ISGID 02000
+#define QK_S_ISVTX 01000
+#define QK_S_IRWXU 00700
+#define QK_S_IRUSR 00400
+#define QK_S_IWUSR 00200
+#define QK_S_IXUSR 00100
+#define QK_S_IRWXG 00070
+#define QK_S_IRGRP 00040
+#define QK_S_IWGRP 00020
+#define QK_S_IXGRP 00010
+#define QK_S_IRWXO 00007
+#define QK_S_IROTH 00004
+#define QK_S_IWOTH 00002
+#define QK_S_IXOTH 00001
 
 /* Signal numbers for kill().  By default every signal except SIGCHLD
  * (ignored) terminates the process; wait4() reports a signalled child as
@@ -246,6 +270,8 @@ struct qk_utsname {
 struct qk_stat {
     unsigned long long st_size;
     unsigned int st_mode;
+    unsigned int st_uid;
+    unsigned int st_gid;
     unsigned int st_pad;
 };
 
@@ -276,5 +302,18 @@ int gethostbyname(const char *name, unsigned int *addr);
  * for recvfrom), and returns a new file descriptor for that connection. */
 int listen(int fd, int backlog);
 int accept(int fd, struct qk_sockaddr_in *addr, unsigned int addrlen);
+
+/* getuid(42)/getgid(43): numeric user and group id of the calling process
+ * (0 is root).  setuid(44)/setgid(45): change them; only root may change
+ * to an arbitrary id, other processes may only set the id they already
+ * have (there are no saved ids).  chmod(46): change the permission bits of
+ * a file (owner or root).  chown(47): change the owner/group of a file
+ * (root only); uid or gid of -1 leaves that field unchanged. */
+int getuid(void);
+int getgid(void);
+int setuid(int uid);
+int setgid(int gid);
+int chmod(const char *path, unsigned int mode);
+int chown(const char *path, int uid, int gid);
 
 #endif /* QIMING_UAPI_SYSCALL_H */

@@ -94,6 +94,7 @@ reimplement it.
 - **M4** `make iso`, Kconfig, release tooling (`make release`,
   tag-driven workflow), `qiming-distro-minimal` example, loadable modules,
   PCI/e1000 networking, an AF_INET socket layer (UDP, TCP client and server),
-  DNS resolution and `wget`
+  DNS resolution, `wget` and multi-user permissions (uid/gid, file modes,
+  setuid `su`)
   (all implemented; the first tag **v0.1.0** is pending).
 - Later: USB and Bluetooth, SMP, portability, LTS branches.

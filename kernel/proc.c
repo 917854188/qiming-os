@@ -42,6 +42,8 @@ struct proc {
     int stop_report;      /* stop not yet reported to the parent */
     int cont_report;      /* continued but not yet reported (QK_WCONTINUED) */
     char name[24];
+    u32 uid; /* numeric user id (0 = root) */
+    u32 gid; /* numeric group id (0 = root) */
     struct qk_file fds[PROC_MAX_FDS];
     struct vfs_node *cwd;
     u64 brk_start; /* initial program break (end of the loaded image) */
@@ -270,6 +272,8 @@ static int spawn_image_argv(const u8 *image, u64 size, const char *name,
     procs[idx].exit_code = 0;
     procs[idx].pending_signals = 0;
     procs[idx].term_signal = 0;
+    procs[idx].uid = 0;
+    procs[idx].gid = 0;
     memset(procs[idx].sig_handlers, 0, sizeof(procs[idx].sig_handlers));
     procs[idx].sig_frame = 0;
     procs[idx].stopped = 0;
@@ -417,6 +421,8 @@ int proc_fork(const trap_frame_t *tf)
     procs[idx].exit_code = 0;
     procs[idx].pending_signals = 0;
     procs[idx].term_signal = 0;
+    procs[idx].uid = parent->uid;
+    procs[idx].gid = parent->gid;
     memcpy(procs[idx].sig_handlers, parent->sig_handlers,
            sizeof(procs[idx].sig_handlers));
     procs[idx].sig_frame = parent->sig_frame;
@@ -468,6 +474,12 @@ int proc_execve(const char *path, u64 uargv, trap_frame_t *tf)
         return -QK_EPERM;
 
     struct vfs_node *node = vfs_lookup_from(p->cwd, path);
+    if (!node)
+        return -QK_ENOENT;
+    if (node->type != VFS_TYPE_FILE)
+        return -QK_EACCES;
+    if (!vfs_access_node(node, p->uid, p->gid, VFS_ACCESS_X))
+        return -QK_EACCES;
     u64 size = 0;
     const u8 *image = vfs_file_data(node, &size);
     if (!image || size == 0)
@@ -555,6 +567,11 @@ int proc_execve(const char *path, u64 uargv, trap_frame_t *tf)
     p->stopped = 0;
     p->stop_report = 0;
     p->cont_report = 0;
+    /* setuid/setgid bits on the new image apply after a successful exec. */
+    if (node->mode & QK_S_ISUID)
+        p->uid = node->uid;
+    if (node->mode & QK_S_ISGID)
+        p->gid = node->gid;
 
     sched_set_user_cr3(new_phys);
     sched_set_current_name(base);
@@ -1379,4 +1396,38 @@ void proc_set_cwd(struct vfs_node *node)
     struct proc *p = proc_current();
     if (p)
         p->cwd = node;
+}
+
+u32 proc_current_uid(void)
+{
+    struct proc *p = proc_current();
+    return p ? p->uid : 0;
+}
+
+u32 proc_current_gid(void)
+{
+    struct proc *p = proc_current();
+    return p ? p->gid : 0;
+}
+
+int proc_set_uid(u32 uid)
+{
+    struct proc *p = proc_current();
+    if (!p)
+        return -QK_EPERM;
+    if (p->uid != 0 && uid != p->uid)
+        return -QK_EPERM;
+    p->uid = uid;
+    return 0;
+}
+
+int proc_set_gid(u32 gid)
+{
+    struct proc *p = proc_current();
+    if (!p)
+        return -QK_EPERM;
+    if (p->uid != 0 && gid != p->gid)
+        return -QK_EPERM;
+    p->gid = gid;
+    return 0;
 }

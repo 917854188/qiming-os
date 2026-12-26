@@ -235,11 +235,11 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(32 files" in boot or "(31 files" in boot or "(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
-                   or "(20 files" in boot or "(18 files" in boot or "(13 files" in boot or "(12 files" in boot or "(11 files" in boot
-                   or "(10 files" in boot or "(9 files" in boot or "(8 files" in boot or "(7 files" in boot or "(5 files" in boot
+              and ("(38 files" in boot or "(32 files" in boot or "(31 files" in boot or "(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+                   or "(20 files" in boot or "(18 files" in boot or "(15 files" in boot or "(13 files" in boot or "(12 files" in boot or "(11 files" in boot
+                   or "(10 files" in boot or "(9 files" in boot or "(8 files" in boot or "(7 files" in boot or "(6 files" in boot or "(5 files" in boot
                    or "(4 files" in boot), boot)
-        has_userland = ("(32 files" in boot or "(31 files" in boot or "(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+        has_userland = ("(38 files" in boot or "(32 files" in boot or "(31 files" in boot or "(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
                         or "(20 files" in boot or "(18 files" in boot or "(13 files" in boot or "(12 files" in boot or "(11 files" in boot)
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
@@ -1123,6 +1123,46 @@ def main():
             check("sockets: tcpserv reports the echoed bytes and exits 0",
                   "tcpserv: connection closed (13 bytes echoed)" in seg
                   and "run: pid %d exited with status 0" % ts_pid in seg, seg)
+
+            # Multi-user permissions (M5 slice 5.4): permtest is pid
+            # rn_pid+40.  It forks three children (pids +41..+43), so the
+            # userland checks start at rn_pid+44; the sh -c command forks
+            # four children (echo/chmod/chown/ls) before the su checks.
+            pt_pid = rn_pid + 40
+            out = s.command("run /bin/permtest", timeout=20.0)
+            check("permissions: permtest reports its five checks passing",
+                  "permtest: 5 passed, 0 failed" in out
+                  and "permtest: FAIL" not in out
+                  and "run: pid %d exited with status 0" % pt_pid in out, out)
+            out = s.command("run /bin/id", timeout=15.0)
+            check("permissions: id shows uid 0 and the passwd names",
+                  "uid=0(root) gid=0(root)" in out
+                  and "run: pid %d exited with status 0" % (pt_pid + 4) in out,
+                  out)
+            out = s.command(
+                'run /bin/sh -c "echo hi > /uf.txt; chmod 600 /uf.txt; '
+                'chown 1000:1000 /uf.txt; ls -l /uf.txt"', timeout=15.0)
+            check("permissions: chmod and chown set the mode and owner shown by ls -l",
+                  "-rw------- 1000 1000" in out and "uf.txt" in out
+                  and "run: pid %d exited with status 0" % (pt_pid + 5) in out,
+                  out)
+            out = s.command("run /bin/su user /bin/id", timeout=15.0)
+            check("permissions: su switches to uid 1000",
+                  "uid=1000(user) gid=1000(user)" in out
+                  and "run: pid %d exited with status 0" % (pt_pid + 10) in out,
+                  out)
+            out = s.command("run /bin/su user /bin/chmod 600 /etc/motd",
+                            timeout=15.0)
+            check("permissions: uid 1000 cannot chmod a root-owned file",
+                  "operation not permitted" in out
+                  and "run: pid %d exited with status 1" % (pt_pid + 11) in out,
+                  out)
+            out = s.command("run /bin/su user /bin/cat /etc/passwd",
+                            timeout=15.0)
+            check("permissions: uid 1000 can read /etc/passwd via su",
+                  "user:x:1000:1000:" in out
+                  and "run: pid %d exited with status 0" % (pt_pid + 12) in out,
+                  out)
 
         # Loadable kernel modules: /lib/modules/hello.ko is an ELF64
         # relocatable object loaded at run time by `insmod` (kernel shell,

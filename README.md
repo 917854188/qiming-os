@@ -37,12 +37,14 @@ kernel and its distributions follow.
   to the DHCP DNS server, `gethostbyname` and `dns HOSTNAME`), a small
   AF_INET socket layer (`socket`/`bind`/`connect`/`sendto`/`recvfrom`/`listen`/`accept`:
   UDP sockets, a TCP client and a TCP listener) with a `wget` HTTP/1.0 client
-  that accepts host names, and userland
+  that accepts host names, multi-user permissions (12-bit file modes,
+  owner/group/other checks, `chmod`/`chown`, setuid/setgid programs,
+  `/etc/passwd`, `id`, `su`), and userland
   programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
   `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `tail`, `wc`, `grep`, `sleep`,
-  `qpm`, `mv`, `uname`, `wget`, `tcpserv` —
+  `qpm`, `mv`, `uname`, `wget`, `tcpserv`, `id`, `chmod`, `chown`, `su` —
   a package-manager prototype that installs/removes the demo `hello` package
   from the `/repo` repository embedded in the initrd — packed into the initrd
   as `/bin/*`) work today
@@ -64,8 +66,9 @@ user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
             checks), devtest.c (/bin/devtest, /dev and ioctl checks),
             sighandler.c (/bin/sighandler, signal handler and Ctrl-C checks),
             jobtest.c (/bin/jobtest, stopping-signal and wait4 checks),
-            socktest.c (/bin/socktest, socket-layer checks), fault.c (crash
-            demo) with their linker script
+            socktest.c (/bin/socktest, socket-layer checks), permtest.c
+            (/bin/permtest, permission checks), fault.c (crash demo) with
+            their linker script
 include/uapi/qiming/  public user/kernel ABI headers
 tools/      mkimage.py (disk image builder), mkiso.py (El Torito CD image
             builder), mkinitrd.py (ramfs builder), mkfs.py (QFS1 data disk
@@ -111,7 +114,7 @@ five `Kconfig` symbols (`USERLAND`, `DEMO_REPO`, `EMBEDDED_TESTS`, `DEV`,
 `QFS`), `make oldconfig` keeps answers and adds new symbols, and
 `make mrproper` removes `.config` plus the build directory. With no
 `.config` every symbol takes its default (the full build); turning all five
-off gives a tiny build with a 5-file initrd and a ~120 KB kernel that boots
+off gives a tiny build with a 6-file initrd and a ~120 KB kernel that boots
 to the kernel shell. See [docs/kconfig.md](docs/kconfig.md).
 
 The example loadable kernel module is packed as `/lib/modules/hello.ko`.
@@ -138,6 +141,15 @@ Host names: `dns HOSTNAME` resolves through `/etc/hosts` (`localhost`,
 slirp; try `dns example.com` after `dhcp`), and `wget` accepts
 `http://HOST[:PORT]/PATH` using syscall 39 `gethostbyname`.
 
+Permissions: every VFS node carries a 12-bit mode and an owner uid/gid (QFS1
+entries store them on disk). The kernel runs processes as root (0:0); `id`
+prints the current credentials, `/etc/passwd` lists `root` (0:0) and `user`
+(1000:1000), `chmod`/`chown` change mode and owner, and `su user [CMD...]`
+switches to uid/gid 1000 (`/bin/su` is setuid root, mode 04755). `fork` and
+`execve` inherit credentials and set-user-ID/set-group-ID program bits apply
+on `execve`; syscalls 42..47 are `getuid`, `getgid`, `setuid`, `setgid`,
+`chmod` and `chown`.
+
 `build/data.img` is a 512 KiB QFS1 filesystem attached as the second IDE disk
 (`ata1`) and mounted at `/disk` at boot. The kernel shell's `mkfs [DEV]` and
 `mount [DEV]` commands format/remount it; userland `rm`/`mkdir` and the file
@@ -163,14 +175,16 @@ The System V ABI used by the kernel is specified in
 [docs/syscall-abi.md](docs/syscall-abi.md); the shared headers live under
 [include/uapi/qiming/](include/uapi/qiming/). The userland utilities —
 `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`,
-`tail`, `wc`, `grep`, `sleep`, `qpm`, `mv`, `uname` on a small freestanding C
+`tail`, `wc`, `grep`, `sleep`, `qpm`, `mv`, `uname`, `wget`, `tcpserv`, `id`,
+`chmod`, `chown`, `su` on a small freestanding C
 library — are developed in the separate repository
 [qiming-userland](https://github.com/917854188/qiming-userland). Clone it
 next to the kernel tree (`../qiming-userland`, or point `USERLAND_DIR` at it)
 and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`,
 `/bin/mkdir`, `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`,
-`/bin/wc`, `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv`, `/bin/uname`
-and `/bin/wget` and `/bin/tcpserv` into the initrd; the shell command
+`/bin/wc`, `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv`, `/bin/uname`,
+`/bin/wget`, `/bin/tcpserv`, `/bin/id`, `/bin/chmod`, `/bin/chown` and
+`/bin/su` into the initrd; the shell command
 `run /bin/sh` then starts the ring-3 shell. The initrd also carries the
 example loadable kernel module `/lib/modules/hello.ko` (loaded with the
 kernel shell's `insmod`). The embedded `/bin/heaptest` (no

@@ -49,7 +49,7 @@ USERLAND_DIR ?= ../qiming-userland
 # the default ones.
 INITRD_OVERLAY ?=
 OVERLAY_FILES := $(if $(strip $(INITRD_OVERLAY)),$(shell find $(INITRD_OVERLAY) -type f 2>/dev/null | sort))
-USERLAND_PROGS := sh echo cat ls rm mkdir kill cp touch head tail wc grep sleep qpm mv uname wget tcpserv
+USERLAND_PROGS := sh echo cat ls rm mkdir kill cp touch head tail wc grep sleep qpm mv uname wget tcpserv id chmod chown su
 USERLAND_BINS :=
 ifeq ($(CONFIG_USERLAND),y)
 ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)
@@ -58,7 +58,7 @@ endif
 endif
 
 # Ring-3 self-test programs, packed in the initrd when CONFIG_EMBEDDED_TESTS=y.
-TEST_PROGS := sigtest heaptest devtest sighandler jobtest socktest
+TEST_PROGS := sigtest heaptest devtest sighandler jobtest socktest permtest
 EMBEDDED_TEST_BINS :=
 ifeq ($(CONFIG_EMBEDDED_TESTS),y)
 EMBEDDED_TEST_BINS := $(addprefix $(BUILD)/initrd/root/bin/,$(TEST_PROGS))
@@ -147,14 +147,15 @@ $(BUILD)/user/%.elf: $(BUILD)/user/%.o user/user.ld
 	$(LD) $(USER_LDFLAGS) -o $@ $<
 
 # Initrd contents: /sbin/init (the init ELF), /bin/hello (execve demo),
-# /etc/motd and /lib/modules/hello.ko (an example loadable kernel module,
+# /etc/motd, /etc/passwd (root and uid 1000 accounts for the multi-user
+# slice) and /lib/modules/hello.ko (an example loadable kernel module,
 # M4 slice 3.4), plus the self-test programs (/bin/sigtest, /bin/heaptest,
-# /bin/devtest, /bin/sighandler, /bin/jobtest and /bin/socktest) when
-# CONFIG_EMBEDDED_TESTS=y,
+# /bin/devtest, /bin/sighandler, /bin/jobtest, /bin/socktest and
+# /bin/permtest) when CONFIG_EMBEDDED_TESTS=y,
 # /etc/hosts (name resolution entries for the DNS slice), the /repo demo
 # repository when CONFIG_DEMO_REPO=y and the qiming-userland programs when
 # CONFIG_USERLAND=y and a built checkout is found.  A default build packs
-# 32 files (13 without userland, 5 with every Kconfig symbol off).
+# 38 files (15 without userland, 6 with every Kconfig symbol off).
 $(BUILD)/initrd/root/sbin/init: $(BUILD)/user/init.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
@@ -187,6 +188,10 @@ $(BUILD)/initrd/root/bin/jobtest: $(BUILD)/user/jobtest.elf
 $(BUILD)/initrd/root/bin/socktest: $(BUILD)/user/socktest.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
+
+$(BUILD)/initrd/root/bin/permtest: $(BUILD)/user/permtest.elf
+	@mkdir -p $(dir $@)
+	cp $< $@
 endif
 
 $(BUILD)/initrd/root/etc/motd:
@@ -198,6 +203,11 @@ $(BUILD)/initrd/root/etc/motd:
 $(BUILD)/initrd/root/etc/hosts:
 	@mkdir -p $(dir $@)
 	printf '127.0.0.1 localhost\n10.0.2.2 host\n10.0.2.3 dns\n' > $@
+
+# Local accounts for the multi-user permissions slice (M5 slice 5.4).
+$(BUILD)/initrd/root/etc/passwd:
+	@mkdir -p $(dir $@)
+	printf 'root:x:0:0:root:/root:/bin/sh\nuser:x:1000:1000:user:/home/user:/bin/sh\n' > $@
 
 # Example loadable kernel module: an ELF64 relocatable object (ET_REL) built
 # with the kernel's freestanding flags and loaded with `insmod` at run time.
@@ -221,7 +231,7 @@ $(BUILD)/initrd/root/repo/pool/hello/hello-1.0.0-x86_64.qpk: tools/mkpkg.py $(BU
 	$(PYTHON) tools/mkpkg.py $(BUILD)/initrd/root/repo hello 1.0.0 x86_64 "Example QimingOS package" $(BUILD)/user/hello.elf:usr/bin/qhello $(BUILD)/repo/hello.txt:usr/share/qhello.txt
 endif
 
-$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/lib/modules/hello.ko $(EMBEDDED_TEST_BINS) $(BUILD)/initrd/root/etc/motd $(BUILD)/initrd/root/etc/hosts $(REPO_BIN) $(USERLAND_BINS) $(OVERLAY_FILES)
+$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/lib/modules/hello.ko $(EMBEDDED_TEST_BINS) $(BUILD)/initrd/root/etc/motd $(BUILD)/initrd/root/etc/hosts $(BUILD)/initrd/root/etc/passwd $(REPO_BIN) $(USERLAND_BINS) $(OVERLAY_FILES)
 	$(PYTHON) tools/mkinitrd.py $@ $(BUILD)/initrd/root $(if $(strip $(INITRD_OVERLAY)),"$(INITRD_OVERLAY)")
 
 ifeq ($(CONFIG_USERLAND),y)

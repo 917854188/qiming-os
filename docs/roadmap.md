@@ -217,9 +217,14 @@ host-name resolution (`kernel/dns.c`: `/etc/hosts` and UDP DNS A queries to
 the DHCP DNS server, `gethostbyname` syscall 39, the `dns HOSTNAME` shell
 command and host-name URLs in `wget`). Slice 5.3 adds TCP server sockets
 (`listen`/`accept` in `kernel/sock.c`, syscalls 40/41, the userland
-`tcpserv` echo server and a QEMU host-port-forward test). The suite passes
-190/189/188 checks at 2048M/1536M/1024M (initrd 32 files, 13 without
-userland, 5 tiny; minimal distro 27 files).
+`tcpserv` echo server and a QEMU host-port-forward test). Slice 5.4 adds
+multi-user permissions (`uid`/`gid` and 12-bit file modes in the VFS and the
+QFS1 entry table, owner/group/other access checks, set-user-ID/set-group-ID
+program bits, syscalls 42..47 `getuid`/`getgid`/`setuid`/`setgid`/`chmod`/
+`chown`, `/etc/passwd`, `/bin/permtest`, and the userland `id`, `chmod`,
+`chown` and setuid-root `su`). The suite passes 196/195/194 checks at
+2048M/1536M/1024M (initrd 38 files, 15 without userland, 6 tiny; minimal
+distro 32 files).
 
 - Networking: e1000 driver, ARP/IPv4/ICMP/DHCP (**done, slice 5.0**);
   UDP/TCP sockets and the minimal HTTP client (**done, slice 5.1**;
@@ -230,7 +235,11 @@ userland, 5 tiny; minimal distro 27 files).
 - Host name resolution: `/etc/hosts`, UDP DNS A queries via the DHCP DNS
   server, `gethostbyname` (39) and `wget http://HOST/...` (**done, slice
   5.2**).
-- SMP, ACPI, APIC/IOAPIC timers, multi-user permissions, dynamic linker,
+- Multi-user permissions: node modes and owners, access checks, setuid/setgid
+  programs, `chmod`/`chown`/`setuid`/`setgid`/`getuid`/`getgid` (42..47),
+  `/etc/passwd`, `id`, `chmod`, `chown`, `su` and `/bin/permtest` (**done,
+  slice 5.4**).
+- SMP, ACPI, APIC/IOAPIC timers, dynamic linker,
   POSIX threading (clone), signals expanded.
 - USB host controller support and a Bluetooth stack (HCI transport, L2CAP,
   SDP, RFCOMM, GATT) — planned for a later milestone after these M5 items.

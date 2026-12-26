@@ -171,6 +171,20 @@ Host-name resolution is checked next: `dns 10.0.2.2` prints `dns:
 `dns example.com` resolves an A record through the slirp DNS server, and
 `run /bin/wget http://host:TCP_PORT/hello.txt /dlhost.txt` followed by
 `run /bin/cat /dlhost.txt` fetch the same file by host name.
+Multi-user permissions are checked with the embedded `/bin/permtest`:
+`run /bin/permtest` reports `permtest: 5 passed, 0 failed` after checking the
+initial `0:0` credentials and a `setgid`/`setuid` to 1000 (and that
+`setuid(0)` then fails), the default modes (`/etc/motd` 0644, `/bin/sh` and
+`/bin/cat` 0755, `/bin/su` 04755 root), `chmod`/`chown` updating `stat`, and
+a uid-1000 child that may read its own file and `/bin/sh` but gets `-EACCES`
+writing `/etc/motd` or `/bin/sh`, creating files in `/`, chowning or mkdir in
+a root-owned directory, while a setuid-root `/bin/su --print-ids` elevates
+it to uid 0.  With the userland present, `run /bin/id` prints `uid=0(root)
+gid=0(root)`; `sh -c "echo x > /uf.txt; chmod 600 /uf.txt; chown 1000:1000
+/uf.txt; ls -l /uf.txt"` prints `-rw------- 1000 1000        3  /uf.txt`;
+`run /bin/su user /bin/id` prints `uid=1000(user) gid=1000(user)`; `run
+/bin/su user /bin/chmod 600 /etc/motd` reports `operation not permitted`
+and exits 1; and `run /bin/su user /bin/cat /etc/passwd` exits 0.
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -194,11 +208,11 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 190 checks (with the userland checkout; the kernel-only build
+reports 196 checks (with the userland checkout; the kernel-only build
 without it is not part of the automated matrix). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(189 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (188 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(195 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (194 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with
@@ -212,12 +226,14 @@ user-space programs come from a sibling checkout of
 `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
 `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`, `/bin/wc`,
 `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv`, `/bin/uname`,
-`/bin/wget` and `/bin/tcpserv` into the initrd (32 ramfs files including the
+`/bin/wget`, `/bin/tcpserv`, `/bin/id`, `/bin/chmod`, `/bin/chown` and
+`/bin/su` into the initrd (38 ramfs files including the
 embedded `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
 `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
-`/etc/hosts`, `/etc/motd`, the example module `/lib/modules/hello.ko` and the `/repo` demo
-repository); without that checkout it silently builds the kernel with only
-the embedded programs, the example module and the `/repo` demo (13 ramfs files).
+`/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`, the example module
+`/lib/modules/hello.ko` and the `/repo` demo repository); without that
+checkout it silently builds the kernel with only the embedded programs, the
+example module, `/etc/passwd` and the `/repo` demo (15 ramfs files).
 The same `Makefile`
 builds `build/data.img` (QFS1, 64 entries × 64 KiB, 512 KiB data area) with
 `tools/mkfs.py`; `make run` attaches it as the second IDE disk so the shell
@@ -283,7 +299,7 @@ the ramfs mount and prompt), the minimal distro recipe
 (`bash distro/minimal/build.sh`, which builds the kernel + userland +
 `welcome` package out-of-tree into `distro/minimal/out/`, writes
 `manifest.txt`/`SHA256SUMS`, boots `qiming-minimal.iso` and checks its
-27-file ramfs and prompt) and `scripts/test.py` (at 2 GiB and 1.5 GiB guest
+32-file ramfs and prompt) and `scripts/test.py` (at 2 GiB and 1.5 GiB guest
 RAM) on every push to `main` and every pull request, and uploads the built
 image as an artifact. Pushing a `v*` tag runs `.github/workflows/release.yml`
 instead of the normal CI: it builds a release set with `tools/mkrelease.sh`

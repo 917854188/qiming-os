@@ -40,6 +40,10 @@ struct vfs_node {
     u8 type;
     u8 backend;
     u8 dev;
+    u16 mode; /* permission bits including setuid/setgid (low 12 bits) */
+    u16 uid;  /* owner user id (0 = root) */
+    u16 gid;  /* owner group id (0 = root) */
+    u16 pad;
     u32 size;
     u32 capacity;
     u8 *data;
@@ -119,5 +123,39 @@ int vfs_rename_from(struct vfs_node *base, const char *oldpath,
  * tty0, ttyS0, kbd0 (console aliases) and mem.  Device nodes are not
  * counted as ramfs files. */
 void vfs_dev_init(void);
+
+/* ---- permissions (M5 slice 5.4) --------------------------------------- */
+
+/* Access mask bits for vfs_access_node() and the *_access_from() helpers. */
+#define VFS_ACCESS_R 4
+#define VFS_ACCESS_W 2
+#define VFS_ACCESS_X 1
+
+/* Does user `uid` in group `gid` have all bits of `mask` on `node`?
+ * uid 0 (root) bypasses permission checks. */
+bool vfs_access_node(struct vfs_node *node, u32 uid, u32 gid, int mask);
+
+/* Check access to the file named by `path` (relative to `base`).  Returns 0
+ * or -ENOENT / -EACCES. */
+int vfs_access_from(struct vfs_node *base, const char *path, u32 uid,
+                    u32 gid, int mask);
+
+/* Check access to the parent directory of `path`.  Creating, removing or
+ * renaming an entry needs W|X on its parent.  Returns 0, -ENOENT or
+ * -EACCES. */
+int vfs_parent_access_from(struct vfs_node *base, const char *path, u32 uid,
+                           u32 gid, int mask);
+
+/* Set a node's mode (low 07777 bits), owner and group, writing QFS1
+ * metadata through to disk.  Returns 0 or -EIO. */
+int vfs_set_attr(struct vfs_node *node, u32 mode, u32 uid, u32 gid);
+
+/* chmod()/chown() with permission checks: chmod requires the caller to be
+ * the owner or root; chown requires root (uid/gid of (u32)-1 keep the
+ * current field). */
+int vfs_chmod_from(struct vfs_node *base, const char *path, u32 mode,
+                   u32 caller_uid);
+int vfs_chown_from(struct vfs_node *base, const char *path, u32 new_uid,
+                   u32 new_gid, u32 caller_uid);
 
 #endif /* QK_VFS_H */

@@ -32,7 +32,11 @@ struct qfs_entry {
     u32 start;
     u32 blocks;
     u32 used;
-    u8 reserved[16];
+    u16 mode;
+    u16 uid;
+    u16 gid;
+    u16 pad;
+    u8 reserved[8];
 } __attribute__((packed));
 
 static struct blockdev *qfs_dev;
@@ -187,9 +191,31 @@ int qfs_file_create(const char *name)
     memset(e, 0, sizeof(*e));
     strncpy(e->name, name, QFS_NAME_MAX - 1);
     e->used = 1;
+    e->mode = 0644;
     int r = table_store();
     if (r != 0)
         memset(e, 0, sizeof(*e)); /* keep memory in step with the disk */
+    irq_restore(flags);
+    return r;
+}
+
+int qfs_file_set_attr(const char *name, u16 mode, u16 uid, u16 gid)
+{
+    if (!qfs_mounted())
+        return -1;
+    u64 flags = irq_save();
+    struct qfs_entry *e = entry_find(name);
+    if (!e) {
+        irq_restore(flags);
+        return -1;
+    }
+    struct qfs_entry old = *e;
+    e->mode = (u16)(mode & 07777);
+    e->uid = uid;
+    e->gid = gid;
+    int r = table_store();
+    if (r != 0)
+        *e = old;
     irq_restore(flags);
     return r;
 }
@@ -395,6 +421,9 @@ static bool fs_load(struct blockdev *dev)
             kfree(data);
         if (!n)
             goto fail;
+        n->mode = e->mode ? (u16)(e->mode & 07777) : 0644;
+        n->uid = e->uid;
+        n->gid = e->gid;
     }
 
     kprintf("[ ok ] qfs: mounted %s at /disk (%u files, %llu KiB free)\n",

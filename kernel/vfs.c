@@ -42,6 +42,10 @@ static struct vfs_node *node_alloc(const char *name, u8 type, struct vfs_node *p
     n->name[VFS_NAME_MAX - 1] = '\0';
     n->type = type;
     n->parent = parent;
+    n->mode = (type == VFS_TYPE_DIR) ? 0755 :
+              (type == VFS_TYPE_DEV ? 0666 : 0644);
+    n->uid = 0;
+    n->gid = 0;
     return n;
 }
 
@@ -195,6 +199,15 @@ bool vfs_init(void)
             n->capacity = sz;
             bytes_total += sz;
         }
+        /* Executables in /bin and /sbin are 0755 and /bin/su is setuid
+         * root (M5 slice 5.4); everything else keeps the 0644 default. */
+        const char *rp = path;
+        while (*rp == '/')
+            rp++;
+        if (strncmp(rp, "bin/", 4) == 0 || strncmp(rp, "sbin/", 5) == 0)
+            n->mode = 0755;
+        if (strcmp(rp, "bin/su") == 0)
+            n->mode = 04755;
         off += sz;
     }
     return true;
@@ -612,4 +625,91 @@ void vfs_dev_init(void)
     add_dev(dev, "ttyS0", VFS_DEV_CONSOLE);
     add_dev(dev, "kbd0", VFS_DEV_CONSOLE);
     add_dev(dev, "mem", VFS_DEV_MEM);
+}
+
+/* ---- permissions (M5 slice 5.4) --------------------------------------- */
+
+bool vfs_access_node(struct vfs_node *node, u32 uid, u32 gid, int mask)
+{
+    if (!node)
+        return false;
+    if (uid == 0)
+        return true;
+    u32 bits;
+    if (uid == node->uid)
+        bits = (node->mode >> 6) & 7;
+    else if (gid == node->gid)
+        bits = (node->mode >> 3) & 7;
+    else
+        bits = node->mode & 7;
+    return ((u32)mask & bits) == (u32)mask;
+}
+
+int vfs_access_from(struct vfs_node *base, const char *path, u32 uid,
+                    u32 gid, int mask)
+{
+    struct vfs_node *n = vfs_lookup_from(base, path);
+    if (!n)
+        return -QK_ENOENT;
+    return vfs_access_node(n, uid, gid, mask) ? 0 : -QK_EACCES;
+}
+
+int vfs_parent_access_from(struct vfs_node *base, const char *path, u32 uid,
+                           u32 gid, int mask)
+{
+    if (!path || !*path)
+        return -QK_EINVAL;
+    if (path[0] == '/')
+        base = NULL;
+    else if (!base)
+        base = &root;
+    char last[VFS_NAME_MAX];
+    struct vfs_node *parent = resolve_parent_from(base, path, last, false);
+    if (!parent)
+        return -QK_ENOENT;
+    if (!last[0] || strcmp(last, ".") == 0 || strcmp(last, "..") == 0)
+        return -QK_EINVAL;
+    return vfs_access_node(parent, uid, gid, mask) ? 0 : -QK_EACCES;
+}
+
+int vfs_set_attr(struct vfs_node *node, u32 mode, u32 uid, u32 gid)
+{
+    if (!node)
+        return -QK_EINVAL;
+    u16 old_mode = node->mode, old_uid = node->uid, old_gid = node->gid;
+    node->mode = (u16)(mode & 07777);
+    node->uid = (u16)(uid & 0xffff);
+    node->gid = (u16)(gid & 0xffff);
+    if (node->backend == VFS_BACKEND_QFS &&
+        qfs_file_set_attr(node->name, node->mode, node->uid, node->gid) != 0) {
+        node->mode = old_mode;
+        node->uid = old_uid;
+        node->gid = old_gid;
+        return -QK_EIO;
+    }
+    return 0;
+}
+
+int vfs_chmod_from(struct vfs_node *base, const char *path, u32 mode,
+                   u32 caller_uid)
+{
+    struct vfs_node *n = vfs_lookup_from(base, path);
+    if (!n)
+        return -QK_ENOENT;
+    if (caller_uid != 0 && caller_uid != n->uid)
+        return -QK_EPERM;
+    return vfs_set_attr(n, mode, n->uid, n->gid);
+}
+
+int vfs_chown_from(struct vfs_node *base, const char *path, u32 new_uid,
+                   u32 new_gid, u32 caller_uid)
+{
+    struct vfs_node *n = vfs_lookup_from(base, path);
+    if (!n)
+        return -QK_ENOENT;
+    if (caller_uid != 0)
+        return -QK_EPERM;
+    u32 nu = (new_uid == 0xffffffffu) ? n->uid : new_uid;
+    u32 ng = (new_gid == 0xffffffffu) ? n->gid : new_gid;
+    return vfs_set_attr(n, n->mode, nu, ng);
 }

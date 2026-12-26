@@ -189,4 +189,12 @@ int proc_dup2(int oldfd, int newfd);
 struct vfs_node *proc_cwd(void);
 void proc_set_cwd(struct vfs_node *node);
 
+/* Numeric user/group ids of the calling process (0 = root; 0 outside a
+ * process).  setuid()/setgid(): root may switch to any id, other processes
+ * may only set the id they already have.  Returns 0 or -EPERM. */
+u32 proc_current_uid(void);
+u32 proc_current_gid(void);
+int proc_set_uid(u32 uid);
+int proc_set_gid(u32 gid);
+
 #endif /* QK_PROC_H */
