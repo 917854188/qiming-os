@@ -32,10 +32,12 @@ struct qk_vma {
 #define PROC_MAX_FDS 16
 struct vfs_node;
 struct qk_pipe;
+struct qk_sock;
 
 struct qk_file {
     struct vfs_node *node;
     struct qk_pipe *pipe;
+    struct qk_sock *sock;
     u64 offset;
     u32 flags;
     u32 used;
@@ -172,6 +174,9 @@ int proc_fd_alloc(struct vfs_node *node, u32 flags);
 /* Allocate the lowest free file descriptor (>= 3) for the read or write end
  * of a pipe (flags selects QK_O_RDONLY / QK_O_WRONLY). */
 int proc_fd_alloc_pipe(struct qk_pipe *pipe, u32 flags);
+
+/* Allocate the lowest free file descriptor (>= 3) for a socket. */
+int proc_fd_alloc_sock(struct qk_sock *sock, u32 flags);
 
 /* Close file descriptor `fd` (0..PROC_MAX_FDS-1). Returns 0 or -QK_EBADF. */
 int proc_fd_close(int fd);

@@ -45,7 +45,9 @@ Positive integers returned negated in `RAX`. v1 reserves: `EPERM=1`,
 `EAGAIN=11`, `ENOMEM=12`, `EACCES=13`, `EFAULT=14`, `EBUSY=16`, `EEXIST=17`,
 `EXDEV=18`, `ENOTDIR=20`, `EISDIR=21`, `EINVAL=22`, `ENFILE=23`, `EMFILE=24`, `ENOTTY=25`, `ENOSPC=28`,
 `ESPIPE=29`, `EROFS=30`, `EPIPE=32`, `ERANGE=34`, `ENAMETOOLONG=36`, `ENOSYS=38`,
-`ENOTEMPTY=39`.
+`ENOTEMPTY=39`, `ENOTSOCK=88`, `EAFNOSUPPORT=97`, `EADDRINUSE=98`,
+`ENETUNREACH=101`, `ECONNRESET=104`, `EISCONN=106`, `ENOTCONN=107`,
+`ETIMEDOUT=110`, `ECONNREFUSED=111`, `EHOSTUNREACH=113`.
 (Matches the common Linux numbering so ports of existing code stay simple.)
 
 ## Syscall table v1
@@ -64,8 +66,8 @@ pipe descriptors) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 2 | `open` | `open(path, flags, mode)` | **implemented**: flags (`QK_O_*`): access mode `O_RDONLY=0`, `O_WRONLY=1`, `O_RDWR=2` (`O_ACCMODE=3`), plus `O_CREAT=0100`, `O_TRUNC=01000`, `O_APPEND=02000` (octal, matching Linux values); `mode` is ignored; a relative `path` is resolved against the process's current directory; opening a directory is allowed in read-only mode (for `getdents64`), write flags on it return `-EISDIR`; returns the lowest free fd `0..15` (`-EMFILE` if the process has no free slot), `-ENOENT` if missing without `O_CREAT`, `-ENOTDIR` for a non-directory component, `-EISDIR` for `O_CREAT` on an existing directory, `-ENAMETOOLONG`, `-ENOSPC` if the ramfs cannot create the file, `-EFAULT` on a bad path or `-EINVAL` for an unknown flag bit |
 | 3 | `close` | `close(fd)` | **implemented**: closes a file, console or pipe descriptor (ending the process's use of it; a file's current offset is per process, closing a pipe end may wake blocked readers/writers and delivers EOF to readers once the last write end closes); `-EBADF` for an invalid fd; closing 0/1/2 is allowed and makes those descriptors invalid until reopened |
 | 4 | `stat` | `stat(path, buf)` | **implemented**: writes `struct qk_stat` (`u64 st_size`, `u32 st_mode`, `u32 st_pad`) to `buf`; `st_mode` is `S_IFREG=0100000` or `S_IFDIR=0040000`; relative paths resolve against the current directory; `-ENOENT`, `-ENOTDIR`, `-ENAMETOOLONG`, `-EFAULT` |
-| 5 | `fstat` | `fstat(fd, buf)` | **implemented**: like `stat` for an open fd (a console fd reports `S_IFCHR=0020000`, a pipe fd `S_IFIFO=0010000`, with a zero size); `-EBADF` if the fd is not open |
-| 6 | `lseek` | `lseek(fd, off, whence)` | **implemented**: `whence` is `SEEK_SET=0`, `SEEK_CUR=1` or `SEEK_END=2`; `off` may be negative but the resulting offset must be `>= 0`; the offset may be past current end of file (a subsequent write extends the file with zero bytes); returns the new absolute offset; `-EBADF` for a bad fd, `-EINVAL` for a bad `whence` or resulting negative offset, `-ESPIPE` on a console or pipe fd |
+| 5 | `fstat` | `fstat(fd, buf)` | **implemented**: like `stat` for an open fd (a console fd reports `S_IFCHR=0020000`, a pipe fd `S_IFIFO=0010000`, with a zero size); `-EBADF` if the fd is not open; a socket fd reports `S_IFSOCK=0140000` with a zero size |
+| 6 | `lseek` | `lseek(fd, off, whence)` | **implemented**: `whence` is `SEEK_SET=0`, `SEEK_CUR=1` or `SEEK_END=2`; `off` may be negative but the resulting offset must be `>= 0`; the offset may be past current end of file (a subsequent write extends the file with zero bytes); returns the new absolute offset; `-EBADF` for a bad fd, `-EINVAL` for a bad `whence` or resulting negative offset, `-ESPIPE` on a console, pipe or socket fd |
 | 7 | `mmap` | `mmap(addr, len, prot, flags, fd, off)` | **implemented** (anonymous private mappings only): `flags` must contain `MAP_ANONYMOUS=0x20`, must not contain `MAP_SHARED=0x01`, and may contain `MAP_PRIVATE=0x02` and `MAP_FIXED=0x10`; `fd` must be `-1` and `off` must be 0; `prot` is `PROT_NONE=0` or any of `PROT_READ=1`, `PROT_WRITE=2` (protection is not enforced on x86-64); `len` is rounded up to pages and must be at most 256 MiB; the mapping lives in the window `0x10000000..0x20000000` (32 VMAs per process): `addr` 0 picks the first free gap with a hint when `MAP_FIXED` is absent, and with `MAP_FIXED` the page-aligned `addr` must lie in the window and be unmapped; pages are freshly zero-filled (the mapping is lazily zeroed on first touch or eager, either way reads return zero); returns the start address, or `-ENOMEM` if the window is exhausted, `-EINVAL` for unsupported flags/prot/`fd`/`off` or a bad `MAP_FIXED` address; mappings are copied by `fork` and discarded by `execve`/exit |
 | 8 | `munmap` | `munmap(addr, len)` | **implemented**: unmaps the pages of anonymous mappings in `[addr, addr + len)` (rounded to pages; `addr` must be page aligned); parts of a mapping are unmapped and the VMA is trimmed or split, a fully covered VMA is removed, and pages are returned to the physical allocator; returns 0, `-EINVAL` for unaligned `addr` or zero `len`, `-ENOMEM` for addresses outside the mapping window |
 | 9 | `brk` | `brk(addr)` | **implemented**: the process heap starts at the end of the loaded image (`brk(0)` returns the current break; the initial break is the page-aligned end of the highest `PT_LOAD` segment); growing maps zero-filled anonymous pages, shrinking returns frames to the physical allocator and a later growth yields freshly zeroed pages; the heap may grow up to `0x7FC000` (just below the user stack): `addr` below the initial break or above that limit fails with `-ENOMEM` and leaves the break unchanged; returns the new break |
@@ -93,8 +95,13 @@ pipe descriptors) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 31 | `sigreturn` | `sigreturn()` | **implemented**: restores the user register context saved when a handler was entered (the kernel places a frame and a `mov $31,%rax; syscall` trampoline on the user stack; `RAX` is restored to its pre-handler value, so `sigreturn` returns that value); returns `-EINVAL` outside a handler, `-EFAULT` on an unmapped frame |
 | 32 | `rename` | `rename(oldpath, newpath)` | **implemented**: renames a file within the same directory on ramfs or QFS1 (the file keeps its contents, `QFS` writes the updated table to disk). An existing destination file is replaced (QFS removes its table entry first); renaming a directory or over a directory returns `-EPERM`/`-EISDIR`; moving across filesystems (ramfs to `/disk` or back) returns `-EXDEV`; relative paths resolve against the current directory; returns 0, `-ENOENT`, `-ENOTDIR`, `-EINVAL`, `-EROFS`, `-EIO` (QFS table write failed, rolled back), `-EFAULT`, `-ENAMETOOLONG` |
 | 33 | `uname` | `uname(buf)` | **implemented**: fills `struct qk_utsname` (five 65-byte NUL-terminated fields: `sysname`, `nodename`, `release`, `version`, `machine`) with `QimingOS`, `qiming`, `0.1.0`, `M3 slice 2.3`, `x86_64`; returns 0, `-EFAULT` on a bad or NULL `buf` |
+| 34 | `socket` | `socket(domain, type, protocol)` | **implemented**: `domain` must be `QK_AF_INET` (`2`, else `-EAFNOSUPPORT`); `type` is `QK_SOCK_STREAM` (`1`) or `QK_SOCK_DGRAM` (`2`, else `-EINVAL`); `protocol` must be `0`; returns a new descriptor (lowest free fd in `0..15`, `-EMFILE` if the process is full) backed by one of 16 kernel sockets (`-ENOMEM` if they are full) |
+| 35 | `bind` | `bind(fd, addr, addrlen)` | **implemented**: `addr` is `struct qk_sockaddr_in` (`u16 sin_family=QK_AF_INET`, `u16 sin_port` network byte order, `u32 sin_addr` network byte order, 8 zero bytes); binds the socket to a local IPv4 address/port (`sin_port=0` picks a free port from `49152..`; conflicts and already-bound sockets return `-EADDRINUSE`, wildcard address `0.0.0.0` is allowed); `-EBADF`/`-ENOTSOCK` on a bad descriptor, `-EAFNOSUPPORT` for other families, `-EINVAL` for a bad length |
+| 36 | `connect` | `connect(fd, addr, addrlen)` | **implemented**: for `SOCK_DGRAM` sets the default destination used by `write`; for `SOCK_STREAM` runs a client TCP handshake to the remote address (SYN retried 4 times 500 ms apart, `-ETIMEDOUT` on no reply, `-ECONNREFUSED` on RST, `-ENETUNREACH`/`-EHOSTUNREACH` when ARP fails, `-EISCONN` if already connected); returns 0 on an established connection; only `AF_INET` is supported (`-EAFNOSUPPORT`) |
+| 37 | `sendto` | `sendto(fd, buf, len, flags, addr, addrlen)` | **implemented**: `flags` must be 0; on a UDP socket sends one datagram (`len` up to 1472 bytes, else `-EINVAL`) to `addr` when given or to the connected remote address; on a connected TCP socket sends through the stop-and-wait transport (MSS 1400, retried 4 times 500 ms apart) and returns the bytes sent; `-EBADF`/`-ENOTSOCK`, `-ENOTCONN` when no destination is set, `-EFAULT` on bad buffers, `-ENETUNREACH`/`-EHOSTUNREACH` if ARP fails, `-ECONNRESET`/`-ETIMEDOUT` on TCP errors |
+| 38 | `recvfrom` | `recvfrom(fd, buf, len, flags, addr, addrlen)` | **implemented**: `flags` must be 0; blocks (yielding, polling the NIC) until data arrives; on a UDP socket copies one datagram (truncated to `len` with the tail discarded) and, when `addr` is non-NULL, stores the source `struct qk_sockaddr_in` and its length in `addrlen`; on a TCP socket returns buffered stream bytes in order and 0 at end of stream (FIN); returns the byte count, `-EBADF`/`-ENOTSOCK`, `-ENOTCONN` if a TCP socket is not connected, `-EFAULT` on bad pointers |
 
-Reserved ranges: numbers `34..63` are kept free for early fixes before v0.1;
+Reserved ranges: numbers `39..63` are kept free for early fixes before v0.1;
 `256+` are for future extensions. New syscalls always take the next unused
 number and must be documented here in the same PR.
 
@@ -175,15 +182,16 @@ number and must be documented here in the same PR.
   `user/devtest.c` → `/bin/devtest` `/dev` and `ioctl` checks,
   `user/sighandler.c` → `/bin/sighandler` `sigaction`/Ctrl-C checks,
   `user/jobtest.c` → `/bin/jobtest` stopping-signal and `wait4` option
-  checks, `user/fault.c` crash demo) are linked with `user/user.ld` and embedded in
+  checks, `user/socktest.c` → `/bin/socktest` socket-layer checks,
+  `user/fault.c` crash demo) are linked with `user/user.ld` and embedded in
   the kernel image by `kernel/userprog.asm`; `make` produces
   `build/user/init.elf`, `build/user/hello.elf`, `build/user/sigtest.elf`,
   `build/user/heaptest.elf`, `build/user/devtest.elf`,
-  `build/user/sighandler.elf`, `build/user/jobtest.elf` and
-  `build/user/fault.elf`.
+  `build/user/sighandler.elf`, `build/user/jobtest.elf`,
+  `build/user/socktest.elf` and `build/user/fault.elf`.
   The full userland — `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`,
   `touch`, `head` (`-n` lines, `-c` bytes), `tail` (`-n`), `wc`, `grep`,
-  `sleep`, `qpm`, `mv`, `uname` and a
+  `sleep`, `qpm`, `mv`, `uname`, `wget` and a
   tiny freestanding C library — lives in the separate repository
   [qiming-userland](https://github.com/917854188/qiming-userland) and is
   packed into the initrd by `make USERLAND_DIR=../qiming-userland` (the

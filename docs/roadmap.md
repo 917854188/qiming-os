@@ -210,12 +210,16 @@ Status (2026-12-26): slice 5.0 adds PCI configuration access
 (`kernel/pci.c`, `lspci`), a polled e1000 driver (`kernel/net.c`), ARP,
 IPv4/ICMP echo and a DHCP client, with the `net`, `dhcp` and `ping IP
 [COUNT]` shell commands; QEMU's default e1000 NIC works with user-mode
-networking. The suite passes 178/177/176 checks at 2048M/1536M/1024M
-(initrd unchanged at 28 files, 11 without userland, 4 tiny).
+networking. Slice 5.1 adds the AF_INET socket layer (`kernel/sock.c`:
+`SOCK_DGRAM` UDP and a client-only `SOCK_STREAM` TCP, syscalls 34..38),
+`/bin/socktest` and the userland `wget` HTTP/1.0 client. The suite passes
+182/181/180 checks at 2048M/1536M/1024M (initrd 30 files, 12 without
+userland, 4 tiny; minimal distro 25 files).
 
-- Networking: e1000 driver, ARP/IPv4/ICMP/DHCP (**done, slice 5.0**;
-  remaining: UDP/TCP sockets, a minimal HTTP client, rtl8139 and other QEMU
-  devices, interrupt-driven RX).
+- Networking: e1000 driver, ARP/IPv4/ICMP/DHCP (**done, slice 5.0**);
+  UDP/TCP sockets and the minimal HTTP client (**done, slice 5.1**;
+  remaining: DNS resolver, TCP server sockets (`listen`/`accept`), rtl8139
+  and other QEMU devices, interrupt-driven RX).
 - SMP, ACPI, APIC/IOAPIC timers, multi-user permissions, dynamic linker,
   POSIX threading (clone), signals expanded.
 - Portability: factor `arch/x86_64` cleanly, explore riscv64/arm64; LTS

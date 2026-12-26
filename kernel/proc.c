@@ -10,6 +10,7 @@
 #include "string.h"
 #include "vfs.h"
 #include "pipe.h"
+#include "sock.h"
 #include "printf.h"
 #include <qiming/syscall.h>
 
@@ -104,6 +105,8 @@ static void release_fds(struct proc *p)
             else
                 pipe_release_read(f->pipe);
         }
+        if (f->sock)
+            sock_release(f->sock);
     }
     memset(p->fds, 0, sizeof(p->fds));
 }
@@ -434,6 +437,10 @@ int proc_fork(const trap_frame_t *tf)
             pipe_retain_write(procs[idx].fds[fd].pipe);
         else
             pipe_retain_read(procs[idx].fds[fd].pipe);
+    }
+    for (int fd = 0; fd < PROC_MAX_FDS; fd++) {
+        if (procs[idx].fds[fd].used && procs[idx].fds[fd].sock)
+            sock_retain(procs[idx].fds[fd].sock);
     }
     procs[idx].cwd = parent->cwd ? parent->cwd : vfs_root();
     procs[idx].brk_start = parent->brk_start;
@@ -1295,6 +1302,23 @@ int proc_fd_alloc_pipe(struct qk_pipe *pipe, u32 flags)
     return -QK_EMFILE;
 }
 
+int proc_fd_alloc_sock(struct qk_sock *sock, u32 flags)
+{
+    struct proc *p = proc_current();
+    if (!p)
+        return -QK_EPERM;
+    for (int fd = 3; fd < PROC_MAX_FDS; fd++) {
+        if (!p->fds[fd].used) {
+            memset(&p->fds[fd], 0, sizeof(p->fds[fd]));
+            p->fds[fd].sock = sock;
+            p->fds[fd].flags = flags;
+            p->fds[fd].used = 1;
+            return fd;
+        }
+    }
+    return -QK_EMFILE;
+}
+
 static void close_fd_entry(struct qk_file *f)
 {
     if (!f->used)
@@ -1305,6 +1329,8 @@ static void close_fd_entry(struct qk_file *f)
         else
             pipe_release_read(f->pipe);
     }
+    if (f->sock)
+        sock_release(f->sock);
     memset(f, 0, sizeof(*f));
 }
 
@@ -1337,6 +1363,8 @@ int proc_dup2(int oldfd, int newfd)
         else
             pipe_retain_read(p->fds[newfd].pipe);
     }
+    if (p->fds[newfd].sock)
+        sock_retain(p->fds[newfd].sock);
     return newfd;
 }
 

@@ -8,8 +8,11 @@ kernel shell over the serial console and checks the output of every command.
 Usage: python3 scripts/test.py [--keep]
 Exit code 0 iff every check passes.
 """
+import http.server
 import os
 import re
+import socket
+import socketserver
 import shutil
 import subprocess
 import sys
@@ -150,6 +153,56 @@ def main():
         status = "PASS" if ok else "FAIL"
         print("[%s] %s%s" % (status, name, (" -- " + detail) if detail and not ok else ""))
 
+    # Host-side test servers for the socket checks (M5 slice 5.1).  QEMU's
+    # user-mode network forwards the guest's traffic to 10.0.2.2 to the host's
+    # loopback interface, so the servers bind on 127.0.0.1 only.
+    test_files = {"/socktest": b"socktest-ok",
+                  "/hello.txt": b"hello from the socket"}
+
+    class _HTTPHandler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+
+        def do_GET(self):
+            body = test_files.get(self.path)
+            if body is None:
+                self.send_error(404, "Not Found")
+                return
+            self.send_response(200, "OK")
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    class _HTTPServer(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    http_srv = _HTTPServer(("127.0.0.1", 0), _HTTPHandler)
+    http_port = http_srv.server_address[1]
+    threading.Thread(target=http_srv.serve_forever, daemon=True).start()
+
+    udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp_sock.bind(("127.0.0.1", 0))
+    udp_port = udp_sock.getsockname()[1]
+
+    def _udp_echo():
+        while True:
+            try:
+                data, addr = udp_sock.recvfrom(2048)
+            except OSError:
+                break
+            udp_sock.sendto(data, addr)
+
+    threading.Thread(target=_udp_echo, daemon=True).start()
+
+    closed_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    closed_sock.bind(("127.0.0.1", 0))
+    closed_port = closed_sock.getsockname()[1]
+    closed_sock.close()
+
     s = Session(disk=data_disk)
     try:
         boot_end = s.wait_prompt(BOOT_TIMEOUT)
@@ -167,11 +220,11 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+              and ("(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
                    or "(20 files" in boot or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot
                    or "(10 files" in boot or "(9 files" in boot or "(8 files" in boot or "(7 files" in boot or "(5 files" in boot
                    or "(4 files" in boot), boot)
-        has_userland = ("(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+        has_userland = ("(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
                         or "(20 files" in boot or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot)
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
@@ -975,6 +1028,32 @@ def main():
             check("jobs: the interactive sh exits cleanly after job control",
                   "run: pid %d exited with status 0" % jc_pid in seg, seg)
             s.cursor = end + len(PROMPT.encode())
+
+            # Sockets: UDP echo and a minimal HTTP client (M5 slice 5.1).
+            # The host test servers listen on 127.0.0.1; QEMU slirp forwards
+            # the guest's traffic to 10.0.2.2 to the host's loopback.
+            out = s.command("run /bin/socktest %d %d %d"
+                            % (udp_port, http_port, closed_port), timeout=25.0)
+            print("---- socktest output ----")
+            print(out)
+            print("------------------------")
+            check("sockets: socktest passes all checks",
+                  "socktest: 12 passed, 0 failed" in out
+                  and "socktest: FAIL" not in out, out)
+            check("sockets: socktest exits with status 0",
+                  "run: pid %d exited with status 0" % (rn_pid + 34) in out, out)
+            out = s.command("run /bin/wget http://10.0.2.2:%d/hello.txt /dl.txt"
+                            % http_port, timeout=25.0)
+            check("sockets: wget downloads a file from the host HTTP server",
+                  "wget: HTTP/1.0 200 OK" in out
+                  and "wget: saved 21 bytes to /dl.txt" in out
+                  and "run: pid %d exited with status 0" % (rn_pid + 35) in out,
+                  out)
+            out = s.command("run /bin/cat /dl.txt", timeout=15.0)
+            check("sockets: the downloaded file has the expected contents",
+                  "hello from the socket" in out
+                  and "run: pid %d exited with status 0" % (rn_pid + 36) in out,
+                  out)
 
         # Loadable kernel modules: /lib/modules/hello.ko is an ELF64
         # relocatable object loaded at run time by `insmod` (kernel shell,

@@ -31,8 +31,8 @@ config EMBEDDED_TESTS
 	bool "Embed the ring-3 self-test programs in the initrd"
 	default y
 	help
-	  Ships /bin/sigtest, /bin/heaptest, /bin/devtest, /bin/sighandler and
-	  /bin/jobtest in the initrd.  The QEMU self-test suite
+	  Ships /bin/sigtest, /bin/heaptest, /bin/devtest, /bin/sighandler,
+	  /bin/jobtest and /bin/socktest in the initrd.  The QEMU self-test suite
 	  (scripts/test.py) needs them; disable for a distribution image.
 
 config DEV

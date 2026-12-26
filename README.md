@@ -33,12 +33,14 @@ kernel and its distributions follow.
   (`insmod`/`rmmod`/`lsmod`, ELF64 relocatable objects such as
   `/lib/modules/hello.ko`), PCI enumeration and a polled e1000 network
   driver with ARP, ICMP `ping` and DHCP (`lspci`, `net`, `dhcp`, `ping`
-  shell commands), and userland
+  shell commands), a small AF_INET socket layer (`socket`/`bind`/`connect`/
+  `sendto`/`recvfrom`: UDP sockets and a minimal TCP client) with a `wget`
+  HTTP/1.0 client, and userland
   programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
   `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `tail`, `wc`, `grep`, `sleep`,
-  `qpm`, `mv`, `uname` —
+  `qpm`, `mv`, `uname`, `wget` —
   a package-manager prototype that installs/removes the demo `hello` package
   from the `/repo` repository embedded in the initrd — packed into the initrd
   as `/bin/*`) work today
@@ -51,15 +53,17 @@ boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
             ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO),
-            PCI/e1000 networking (pci.c, net.c), loadable kernel modules
-            (module.c, modules/hello.c), SYSCALL entry, self-tests
+            PCI/e1000 networking (pci.c, net.c), socket layer (sock.c),
+            loadable kernel modules (module.c, modules/hello.c), SYSCALL
+            entry, self-tests
 user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
             hello.c (/bin/hello, loaded by execve), sigtest.c (/bin/sigtest,
             signal/small-syscall checks), heaptest.c (/bin/heaptest, brk/mmap
             checks), devtest.c (/bin/devtest, /dev and ioctl checks),
             sighandler.c (/bin/sighandler, signal handler and Ctrl-C checks),
             jobtest.c (/bin/jobtest, stopping-signal and wait4 checks),
-            fault.c (crash demo) with their linker script
+            socktest.c (/bin/socktest, socket-layer checks), fault.c (crash
+            demo) with their linker script
 include/uapi/qiming/  public user/kernel ABI headers
 tools/      mkimage.py (disk image builder), mkiso.py (El Torito CD image
             builder), mkinitrd.py (ramfs builder), mkfs.py (QFS1 data disk
@@ -116,8 +120,13 @@ runs its exit function and unloads it. See [kernel/modules/hello.c](kernel/modul
 Networking: `lspci` lists PCI devices and `net` shows the e1000 NIC (QEMU's
 default NIC, MAC `52:54:00:12:34:56`) and IPv4 state. `dhcp` runs the DHCP
 client against QEMU's user-mode network and `ping 10.0.2.2` sends ICMP echo
-requests; the driver is polled and ARP/ICMP/DHCP run in the kernel, there is
-no socket API yet (see [docs/roadmap.md](docs/roadmap.md), M5).
+requests; the driver is polled and ARP/ICMP/DHCP run in the kernel. A small
+AF_INET socket layer (syscalls `socket`/`bind`/`connect`/`sendto`/`recvfrom`,
+UDP sockets and a minimal TCP client) is also in tree: from ring 3,
+`run /bin/wget http://10.0.2.2:8000/hello.txt /dl.txt` downloads a file from
+a host HTTP server through QEMU slirp, and `/bin/socktest` exercises the
+socket syscalls against host HTTP and UDP-echo servers (see
+`docs/syscall-abi.md` and [docs/roadmap.md](docs/roadmap.md), M5).
 
 `build/data.img` is a 512 KiB QFS1 filesystem attached as the second IDE disk
 (`ata1`) and mounted at `/disk` at boot. The kernel shell's `mkfs [DEV]` and
@@ -150,8 +159,8 @@ library — are developed in the separate repository
 next to the kernel tree (`../qiming-userland`, or point `USERLAND_DIR` at it)
 and `make` packs `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`,
 `/bin/mkdir`, `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`,
-`/bin/wc`, `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv` and `/bin/uname`
-into the initrd; the shell command
+`/bin/wc`, `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv`, `/bin/uname`
+and `/bin/wget` into the initrd; the shell command
 `run /bin/sh` then starts the ring-3 shell. The initrd also carries the
 example loadable kernel module `/lib/modules/hello.ko` (loaded with the
 kernel shell's `insmod`). The embedded `/bin/heaptest` (no
@@ -159,7 +168,8 @@ userland checkout needed) exercises `brk`, `mmap` and `munmap` from ring 3:
 run `run /bin/heaptest` in the shell, `/bin/devtest` checks the `/dev`
 character devices and `ioctl` (`run /bin/devtest`), `/bin/jobtest` checks
 stopping signals and the `wait4` job-control options (`run /bin/jobtest`),
-and `/bin/sighandler`
+`/bin/socktest` checks the socket layer (`run /bin/socktest UDP_PORT TCP_PORT
+CLOSED_PORT`), and `/bin/sighandler`
 exercises `sigaction` handlers and Ctrl-C (`run /bin/sighandler`). The initrd also carries the `/repo`
 demo repository; `run /bin/qpm install hello` installs `/usr/bin/qhello` and
 `/usr/share/qhello.txt` into the ramfs. The

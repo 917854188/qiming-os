@@ -79,9 +79,12 @@ bool paging_map(u64 *pml4, u64 va, u64 pa, u64 flags)
 {
     if ((va & 0xFFF) != 0 || (pa & 0xFFF) != 0)
         return false;
-    /* Only the low 512 GiB window (PML4[0]) is available for fresh maps. */
-    if ((va >> 48) != 0)
+    /* User maps live in the low 512 GiB window (PML4[0]); high-half maps
+     * are reserved for kernel-owned device windows shared by every address
+     * space (for example the PCI MMIO window). */
+    if ((va >> 47) != 0 && (va >> 47) != 0x1FFFF)
         return false;
+    u64 mid_flags = PTE_PRESENT | PTE_RW | (((va >> 47) == 0) ? PTE_USER : 0);
 
     u64 *tbl = pml4;
     for (int level = 3; level >= 1; level--) {
@@ -96,7 +99,7 @@ bool paging_map(u64 *pml4, u64 va, u64 pa, u64 flags)
             if (!np)
                 return false;
             memset(pt_virt(np), 0, PAGE_SIZE);
-            tbl[idx] = np | PTE_PRESENT | PTE_RW | PTE_USER;
+            tbl[idx] = np | mid_flags;
             tbl = pt_virt(np);
         }
     }

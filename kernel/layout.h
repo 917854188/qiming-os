@@ -22,6 +22,12 @@
 #define PHYSMAP_HIGH_BASE  0xFFFFFF8080000000ULL
 #define MAX_PHYS_MEM       (4ULL << 30) /* PMM + high physmap limit */
 
+/* PCI MMIO window mapped by the kernel in the shared high half (PML4[511],
+ * PDPT[8]) so that device registers stay reachable while a user process is
+ * running under its own address space. */
+#define PCI_MMIO_BASE      0xFFFFFF8200000000ULL
+#define PCI_MMIO_SIZE      (32ULL * 1024ULL)
+
 #define KERNEL_LOAD_PHYS   0x100000ULL
 #define BOOTINFO_PHYS      0x8000ULL
 #define E820_PHYS          0x8100ULL

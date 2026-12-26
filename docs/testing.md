@@ -150,6 +150,16 @@ user-mode network: `lspci` lists `8086:100e` as an `Ethernet controller`
 `ping: 1 sent, 1 received, 0% loss`; and `ping 10.0.2.2 2` receives both
 echo replies (`2 sent, 2 received, 0% loss`). The boot log check for
 `[ ok ] net: e1000 at 00:03.0, ...` is part of the boot assertions.
+The socket layer is checked with `/bin/socktest` against host HTTP and
+UDP-echo servers started by `scripts/test.py` on `127.0.0.1` and reached
+through QEMU slirp at `10.0.2.2`: `run /bin/socktest UDP_PORT TCP_PORT
+CLOSED_PORT` reports `socktest: 12 passed, 0 failed` (socket creation and
+bad domain/type errors, `bind` and `EADDRINUSE`, a UDP echo round trip, HTTP
+over `write`/`read`, HTTP over `sendto`/`recvfrom`, EOF after FIN, and a
+closed TCP port returning `-ECONNREFUSED`), then `run /bin/wget
+http://10.0.2.2:TCP_PORT/hello.txt /dl.txt` prints `wget: HTTP/1.0 200 OK`
+and `wget: saved 21 bytes to /dl.txt`, and `run /bin/cat /dl.txt` prints
+`hello from the socket`.
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -173,11 +183,11 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 178 checks (with the userland checkout; the kernel-only build
+reports 182 checks (with the userland checkout; the kernel-only build
 without it is not part of the automated matrix). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(177 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (176 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(181 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (180 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with
@@ -190,13 +200,13 @@ user-space programs come from a sibling checkout of
 `Makefile` builds `$(USERLAND_DIR)` (default `../qiming-userland`) and packs
 `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
 `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`, `/bin/wc`,
-`/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv` and `/bin/uname` into the
-initrd (28 ramfs files including the
+`/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv`, `/bin/uname` and
+`/bin/wget` into the initrd (30 ramfs files including the
 embedded `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
-`/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/etc/motd`, the example
-module `/lib/modules/hello.ko` and the `/repo` demo
+`/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
+`/etc/motd`, the example module `/lib/modules/hello.ko` and the `/repo` demo
 repository); without that checkout it silently builds the kernel with only
-the embedded programs, the example module and the `/repo` demo (11 ramfs files).
+the embedded programs, the example module and the `/repo` demo (12 ramfs files).
 The same `Makefile`
 builds `build/data.img` (QFS1, 64 entries × 64 KiB, 512 KiB data area) with
 `tools/mkfs.py`; `make run` attaches it as the second IDE disk so the shell
@@ -262,7 +272,7 @@ the ramfs mount and prompt), the minimal distro recipe
 (`bash distro/minimal/build.sh`, which builds the kernel + userland +
 `welcome` package out-of-tree into `distro/minimal/out/`, writes
 `manifest.txt`/`SHA256SUMS`, boots `qiming-minimal.iso` and checks its
-24-file ramfs and prompt) and `scripts/test.py` (at 2 GiB and 1.5 GiB guest
+25-file ramfs and prompt) and `scripts/test.py` (at 2 GiB and 1.5 GiB guest
 RAM) on every push to `main` and every pull request, and uploads the built
 image as an artifact. Pushing a `v*` tag runs `.github/workflows/release.yml`
 instead of the normal CI: it builds a release set with `tools/mkrelease.sh`

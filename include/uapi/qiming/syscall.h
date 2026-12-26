@@ -46,6 +46,12 @@
 #define QK_SYS_rename      32
 #define QK_SYS_uname       33
 
+#define QK_SYS_socket      34
+#define QK_SYS_bind        35
+#define QK_SYS_connect     36
+#define QK_SYS_sendto      37
+#define QK_SYS_recvfrom    38
+
 /* Error numbers.  System calls return -errno in RAX when they fail. */
 #define QK_EPERM            1
 #define QK_ENOENT           2
@@ -76,6 +82,16 @@
 #define QK_ENAMETOOLONG    36
 #define QK_ENOSYS          38
 #define QK_ENOTEMPTY       39
+#define QK_ENOTSOCK        88
+#define QK_EAFNOSUPPORT    97
+#define QK_EADDRINUSE      98
+#define QK_ENETUNREACH    101
+#define QK_ECONNRESET     104
+#define QK_EISCONN        106
+#define QK_ENOTCONN       107
+#define QK_ETIMEDOUT      110
+#define QK_ECONNREFUSED   111
+#define QK_EHOSTUNREACH   113
 
 /* Open flags.  The two low bits select the access mode (O_RDONLY is 0). */
 #define QK_O_RDONLY         0
@@ -110,12 +126,14 @@
 #define QK_DT_CHR     2
 #define QK_DT_DIR     4
 #define QK_DT_REG     8
+#define QK_DT_SOCK   12
 
 /* File type bits of st_mode. */
 #define QK_S_IFDIR 0040000
 #define QK_S_IFREG 0100000
 #define QK_S_IFCHR 0020000
 #define QK_S_IFIFO 0010000
+#define QK_S_IFSOCK 0140000
 
 /* Signal numbers for kill().  By default every signal except SIGCHLD
  * (ignored) terminates the process; wait4() reports a signalled child as
@@ -226,6 +244,19 @@ struct qk_stat {
     unsigned long long st_size;
     unsigned int st_mode;
     unsigned int st_pad;
+};
+
+/* Sockets (M5 slice 5.1): IPv4 only, UDP and a minimal TCP client.  Ports
+ * and addresses in struct qk_sockaddr_in are in network byte order. */
+#define QK_AF_INET     2
+#define QK_SOCK_STREAM 1
+#define QK_SOCK_DGRAM  2
+
+struct qk_sockaddr_in {
+    unsigned short sin_family;
+    unsigned short sin_port;
+    unsigned int sin_addr;
+    unsigned char sin_zero[8];
 };
 
 #endif /* QIMING_UAPI_SYSCALL_H */

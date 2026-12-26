@@ -49,7 +49,7 @@ USERLAND_DIR ?= ../qiming-userland
 # the default ones.
 INITRD_OVERLAY ?=
 OVERLAY_FILES := $(if $(strip $(INITRD_OVERLAY)),$(shell find $(INITRD_OVERLAY) -type f 2>/dev/null | sort))
-USERLAND_PROGS := sh echo cat ls rm mkdir kill cp touch head tail wc grep sleep qpm mv uname
+USERLAND_PROGS := sh echo cat ls rm mkdir kill cp touch head tail wc grep sleep qpm mv uname wget
 USERLAND_BINS :=
 ifeq ($(CONFIG_USERLAND),y)
 ifneq ($(wildcard $(USERLAND_DIR)/Makefile),)
@@ -58,7 +58,7 @@ endif
 endif
 
 # Ring-3 self-test programs, packed in the initrd when CONFIG_EMBEDDED_TESTS=y.
-TEST_PROGS := sigtest heaptest devtest sighandler jobtest
+TEST_PROGS := sigtest heaptest devtest sighandler jobtest socktest
 EMBEDDED_TEST_BINS :=
 ifeq ($(CONFIG_EMBEDDED_TESTS),y)
 EMBEDDED_TEST_BINS := $(addprefix $(BUILD)/initrd/root/bin/,$(TEST_PROGS))
@@ -149,10 +149,11 @@ $(BUILD)/user/%.elf: $(BUILD)/user/%.o user/user.ld
 # Initrd contents: /sbin/init (the init ELF), /bin/hello (execve demo),
 # /etc/motd and /lib/modules/hello.ko (an example loadable kernel module,
 # M4 slice 3.4), plus the self-test programs (/bin/sigtest, /bin/heaptest,
-# /bin/devtest, /bin/sighandler and /bin/jobtest) when CONFIG_EMBEDDED_TESTS=y,
+# /bin/devtest, /bin/sighandler, /bin/jobtest and /bin/socktest) when
+# CONFIG_EMBEDDED_TESTS=y,
 # the /repo demo repository when CONFIG_DEMO_REPO=y and the qiming-userland
 # programs when CONFIG_USERLAND=y and a built checkout is found.  A default
-# build packs 28 files (11 without userland, 4 with every Kconfig symbol off).
+# build packs 29 files (12 without userland, 4 with every Kconfig symbol off).
 $(BUILD)/initrd/root/sbin/init: $(BUILD)/user/init.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
@@ -179,6 +180,10 @@ $(BUILD)/initrd/root/bin/sighandler: $(BUILD)/user/sighandler.elf
 	cp $< $@
 
 $(BUILD)/initrd/root/bin/jobtest: $(BUILD)/user/jobtest.elf
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+$(BUILD)/initrd/root/bin/socktest: $(BUILD)/user/socktest.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
 endif

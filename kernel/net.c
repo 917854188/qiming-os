@@ -57,7 +57,6 @@
 #define NET_FRAME_MAX 2048
 
 /* Low kernel virtual window used to map the PCI MMIO BAR. */
-#define PCI_MMIO_BASE 0xE0000000ULL
 
 struct rx_desc {
     u64 addr;
@@ -228,13 +227,25 @@ static int nic_rx_frame(u8 *buf, u16 *out_len)
 
 static int nic_tx_frame(const u8 *frame, u16 len)
 {
+    static u8 tx_used[TX_DESC_COUNT];
     if (!g_nic_up || len < 14 || len > 1514)
         return -1;
-    struct tx_desc *d = &g_tx_desc[g_tx_tail];
-    for (int i = 0; i < 1000000 && (d->status & TX_STATUS_DD); i++)
-        __asm__ volatile("pause");
-    if (d->status & TX_STATUS_DD)
-        return -1;
+    u32 slot = g_tx_tail;
+    struct tx_desc *d = &g_tx_desc[slot];
+    if (tx_used[slot]) {
+        /* A descriptor from an earlier lap is still owned by the NIC until
+         * it raises DD; wait for that before overwriting it. */
+        int done = 0;
+        for (int i = 0; i < 1000000; i++) {
+            if (d->status & TX_STATUS_DD) {
+                done = 1;
+                break;
+            }
+            __asm__ volatile("pause");
+        }
+        if (!done)
+            return -1;
+    }
     memcpy((void *)phys_to_virt(g_tx_buf_phys), frame, len);
     d->addr = g_tx_buf_phys;
     d->length = len;
@@ -244,11 +255,11 @@ static int nic_tx_frame(const u8 *frame, u16 len)
     d->css = 0;
     d->special = 0;
     __asm__ volatile("" ::: "memory");
-    u32 used = g_tx_tail;
-    g_tx_tail = (g_tx_tail + 1) % TX_DESC_COUNT;
+    tx_used[slot] = 1;
+    g_tx_tail = (slot + 1) % TX_DESC_COUNT;
     mmio_write(E1000_TDT, g_tx_tail);
     for (int i = 0; i < 1000000; i++) {
-        if (g_tx_desc[used].status & TX_STATUS_DD)
+        if (d->status & TX_STATUS_DD)
             break;
         __asm__ volatile("pause");
     }
@@ -523,16 +534,17 @@ struct dhcp_state {
 static struct dhcp_state g_dhcp;
 static u32 g_dhcp_xid = 0x51494d47u;
 
-static u32 ip_checksum_udp(u32 src, u32 dst, const u8 *udp, u16 ulen)
+static u32 ip_checksum_pseudo(u32 src, u32 dst, u8 proto,
+                              const u8 *seg, u16 slen)
 {
     u8 pseudo[12];
     wr32(pseudo + 0, src);
     wr32(pseudo + 4, dst);
     pseudo[8] = 0;
-    pseudo[9] = 17;
-    wr16(pseudo + 10, ulen);
+    pseudo[9] = proto;
+    wr16(pseudo + 10, slen);
     u32 sum = sum16_add(0, pseudo, 12);
-    sum = sum16_add(sum, udp, ulen);
+    sum = sum16_add(sum, seg, slen);
     u16 ck = sum16_finish(sum);
     if (ck == 0)
         ck = 0xFFFF;
@@ -668,7 +680,7 @@ static void dhcp_send(u8 msgtype, u32 req_ip, u32 server)
     wr16(udp + 4, total);
     wr16(udp + 6, 0);
     memcpy(udp + 8, msg, o);
-    wr16(udp + 6, (u16)ip_checksum_udp(0, 0xFFFFFFFFu, udp, total));
+    wr16(udp + 6, (u16)ip_checksum_pseudo(0, 0xFFFFFFFFu, 17, udp, total));
     u8 bcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     ip_send(0, 0xFFFFFFFFu, 17, udp, total, bcast);
 }
@@ -758,10 +770,10 @@ static void icmp_input(u32 src, const u8 *icmp, u16 len, u8 ttl)
 
 static void udp_input(u32 src, u32 dst, const u8 *udp, u16 len)
 {
-    (void)src;
     (void)dst;
     if (len < 8)
         return;
+    u16 sport = rd16(udp + 0);
     u16 dport = rd16(udp + 2);
     u16 ulen = rd16(udp + 4);
     if (ulen < 8)
@@ -770,6 +782,7 @@ static void udp_input(u32 src, u32 dst, const u8 *udp, u16 len)
         ulen = len;
     if (dport == 68 && ulen > 8)
         dhcp_input(udp + 8, (u16)(ulen - 8));
+    sock_udp_input(src, sport, dport, udp + 8, (u16)(ulen - 8));
 }
 
 static void ip_input(const u8 *ip, u16 len)
@@ -794,21 +807,40 @@ static void ip_input(const u8 *ip, u16 len)
     } else if (proto == 17) {
         if (g_ip == 0 || dst == g_ip || dst == 0xFFFFFFFFu || dst == (g_ip | ~g_mask))
             udp_input(src, dst, pl, plen);
+    } else if (proto == 6) {
+        if (g_ip != 0 && dst == g_ip && plen >= 20) {
+            u32 ihl4 = (u32)(pl[12] >> 4) * 4;
+            if (ihl4 >= 20 && ihl4 <= plen) {
+                u16 sport = rd16(pl + 0);
+                u16 dport = rd16(pl + 2);
+                u32 seq = rd32(pl + 4);
+                u32 ack = rd32(pl + 8);
+                u8 flags = pl[13];
+                u16 window = rd16(pl + 14);
+                sock_tcp_input(src, sport, dport, seq, ack, flags,
+                               window, pl + ihl4, (u16)(plen - ihl4));
+            }
+        }
     }
 }
 
 static void network_pump(void)
 {
-    static u8 frame[NET_FRAME_MAX];
+    /* A local buffer (not static): the IPv4 path may reply from
+     * inside ip_input(), which used to clobber a shared frame. */
+    u8 frame[NET_FRAME_MAX];
     u16 len;
     while (nic_rx_frame(frame, &len)) {
         if (len < 14)
             continue;
         u16 type = rd16(frame + 12);
-        if (type == 0x0806)
+        if (type == 0x0806) {
             arp_input(frame + 14, (u16)(len - 14));
-        else if (type == 0x0800)
+        } else if (type == 0x0800) {
+            if (len >= 14 + 20)
+                arp_cache_add(rd32(frame + 14 + 12), frame + 6);
             ip_input(frame + 14, (u16)(len - 14));
+        }
     }
 }
 
@@ -941,4 +973,85 @@ void net_status(void)
                 dns_s);
     }
     kprintf("net: rx %u tx %u packets\n", g_rx_packets, g_tx_packets);
+}
+
+/* ------------------------------------------------------------------ */
+/* Network API for the socket layer (kernel/sock.c)                    */
+/* ------------------------------------------------------------------ */
+
+int net_ready(void)
+{
+    return g_nic_up;
+}
+
+u32 net_my_ip(void)
+{
+    return g_ip;
+}
+
+void net_poll(void)
+{
+    if (g_nic_up)
+        network_pump();
+}
+
+int net_arp_resolve(u32 ip, u8 *mac, u32 timeout_ms)
+{
+    if (!g_nic_up)
+        return -1;
+    return arp_resolve(ip, mac, timeout_ms);
+}
+
+int net_arp_lookup(u32 ip, u8 *mac)
+{
+    return arp_lookup(ip, mac);
+}
+
+int net_udp_send(u32 dst_ip, u16 sport, u16 dport, const u8 *data, u16 len)
+{
+    static u8 udp[1500];
+    u8 mac[6];
+
+    if (!g_nic_up || g_ip == 0)
+        return -1;
+    if ((u32)len + 8 > sizeof(udp))
+        return -1;
+    if (!arp_lookup(dst_ip, mac))
+        return -1;
+    wr16(udp + 0, sport);
+    wr16(udp + 2, dport);
+    wr16(udp + 4, (u16)(len + 8));
+    wr16(udp + 6, 0);
+    if (len > 0)
+        memcpy(udp + 8, data, len);
+    wr16(udp + 6, ip_checksum_pseudo(g_ip, dst_ip, 17, udp, (u16)(len + 8)));
+    return ip_send(g_ip, dst_ip, 17, udp, (u16)(len + 8), mac);
+}
+
+int net_tcp_send(u32 dst_ip, u16 sport, u16 dport, u32 seq, u32 ack, u8 flags,
+                 u16 window, const u8 *data, u16 len)
+{
+    static u8 seg[1500];
+    u8 mac[6];
+
+    if (!g_nic_up || g_ip == 0)
+        return -1;
+    if ((u32)len + 20 > sizeof(seg))
+        return -1;
+    if (!arp_lookup(dst_ip, mac))
+        return -1;
+    memset(seg, 0, 20);
+    wr16(seg + 0, sport);
+    wr16(seg + 2, dport);
+    wr32(seg + 4, seq);
+    wr32(seg + 8, ack);
+    seg[12] = 0x50;
+    seg[13] = flags;
+    wr16(seg + 14, window);
+    wr16(seg + 16, 0);
+    wr16(seg + 18, 0);
+    if (len > 0)
+        memcpy(seg + 20, data, len);
+    wr16(seg + 16, ip_checksum_pseudo(g_ip, dst_ip, 6, seg, (u16)(20 + len)));
+    return ip_send(g_ip, dst_ip, 6, seg, (u16)(20 + len), mac);
 }

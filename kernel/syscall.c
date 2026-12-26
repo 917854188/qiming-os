@@ -8,6 +8,7 @@
 #include "sched.h"
 #include "vfs.h"
 #include "pipe.h"
+#include "sock.h"
 #include "pit.h"
 #include "string.h"
 #include "types.h"
@@ -63,6 +64,8 @@ static i64 sys_write(u64 fd, u64 ubuf, u64 len)
         return -QK_EBADF;
     if (len == 0)
         return 0;
+    if (f->sock)
+        return sock_write_user(f->sock, ubuf, len);
     if (f->console)
         return console_write_user(ubuf, len);
 
@@ -181,6 +184,8 @@ static i64 sys_read(u64 fd, u64 ubuf, u64 len)
         return -QK_EBADF;
     if ((f->flags & QK_O_ACCMODE) == QK_O_WRONLY)
         return -QK_EBADF;
+    if (f->sock)
+        return sock_read_user(f->sock, ubuf, len);
 
     if (f->console)
         return console_read_user(ubuf, len);
@@ -345,7 +350,7 @@ static i64 sys_lseek(u64 fd, u64 uoff, u64 whence)
     struct qk_file *f = proc_fd_get_any((int)fd);
     if (!f)
         return -QK_EBADF;
-    if (f->console || f->pipe)
+    if (f->console || f->pipe || f->sock)
         return -QK_ESPIPE;
     if (!f->node)
         return -QK_EBADF;
@@ -447,6 +452,9 @@ static i64 sys_fstat(u64 fd, u64 ustat)
     } else if (f->pipe) {
         st.st_mode = QK_S_IFIFO | 0600;
         st.st_size = 0;
+    } else if (f->sock) {
+        st.st_mode = QK_S_IFSOCK | 0600;
+        st.st_size = (unsigned long long)sock_pending(f->sock);
     } else if (f->node) {
         fill_stat(f->node, &st);
     } else {
@@ -853,6 +861,21 @@ void syscall_dispatch(trap_frame_t *tf)
         break;
     case QK_SYS_uname:
         ret = sys_uname(a1);
+        break;
+    case QK_SYS_socket:
+        ret = sock_sys_socket(a1, a2, a3);
+        break;
+    case QK_SYS_bind:
+        ret = sock_sys_bind(a1, a2, a3);
+        break;
+    case QK_SYS_connect:
+        ret = sock_sys_connect(a1, a2, a3);
+        break;
+    case QK_SYS_sendto:
+        ret = sock_sys_sendto(a1, a2, a3, a4, a5, a6);
+        break;
+    case QK_SYS_recvfrom:
+        ret = sock_sys_recvfrom(a1, a2, a3, a4, a5, a6);
         break;
     case QK_SYS_fork:
         ret = sys_fork(tf);

@@ -382,6 +382,45 @@ All notable user-visible changes are recorded here. The format follows
   `10.0.2.2`, `10.0.2.3`). The initrd is unchanged at 28 files (11 without
   userland, 4 tiny); the suite passes 178/177/176 checks at
   2048M/1536M/1024M.
+- Socket layer and HTTP client (M5 slice 5.1): new `kernel/sock.c`/`sock.h`
+  add an `AF_INET` socket layer (`socket`, `bind`, `connect`, `sendto`,
+  `recvfrom` = syscalls 34..38, plus the matching errno values, `struct
+  qk_sockaddr_in`, `QK_AF_INET`, `QK_SOCK_STREAM`/`QK_SOCK_DGRAM`,
+  `DT_SOCK` and `S_IFSOCK` in the UAPI). Up to 16 sockets live in a table;
+  descriptors carry a `sock` pointer with a reference count (retained across
+  `dup2` and `fork`), `read`/`write` route to sockets, `fstat` reports
+  `S_IFSOCK`, `lseek` returns `-ESPIPE`, and sockets are released when the
+  last descriptor closes; `proc_fd_alloc_sock` allocates a descriptor.
+  **UDP**: `bind` (port 0 picks a free port from 49152, conflicts return
+  `-EADDRINUSE`), `connect`/`sendto` (datagrams up to 1472 bytes through
+  `net_udp_send`), blocking `recvfrom` with a 4-entry receive queue (source
+  address returned, truncated datagrams keep their tail), `connect` +
+  `send`/`recv` via `write`/`read`. **TCP client**: a minimal state machine
+  (`CLOSED`, `SYN_SENT`, `ESTABLISHED`, `CLOSE_WAIT`, `ERROR`) with a
+  3-way handshake (`connect` retries the SYN four times, 500 ms apart,
+  returns `-ETIMEDOUT`; an RST yields `-ECONNREFUSED`), stop-and-wait
+  sending (MSS 1400, four 500 ms retries), in-order receive accumulation
+  (8 KiB buffer) acknowledged with ACKs, FIN ending the stream (`read`
+  returns 0) and RST reported as `-ECONNRESET`; there is no `listen`/
+  `accept` yet. `kernel/net.c` gains `sock_udp_input`/`sock_tcp_input`
+  dispatch (IPv4 protocol 6/17), `ip_checksum_pseudo`, the exported
+  `net_ready`/`net_my_ip`/`net_poll`/`net_arp_resolve`/`net_arp_lookup`/
+  `net_udp_send`/`net_tcp_send`, `network_pump` now uses a local frame
+  buffer, and `PCI_MMIO_BASE` moved to the shared high-half window
+  `0xFFFFFF8200000000` (`kernel/layout.h`) so user page tables (which copy
+  the kernel's high-half entries) can reach the NIC from syscalls. The
+  embedded `/bin/socktest` (`user/socktest.c`, 12 checks: socket creation,
+  invalid domain/type, `bind`/`EADDRINUSE`, UDP echo round trip, HTTP over
+  `write`/`read`, HTTP over `sendto`/`recvfrom`, FIN EOF, and a closed port
+  returning `-ECONNREFUSED`) runs against host HTTP and UDP-echo servers
+  reached through QEMU slirp at `10.0.2.2`. `qiming-userland` gains
+  `programs/wget.c` (HTTP/1.0 GET, `http://IP[:PORT]/PATH [OUT]`, saves the
+  body or prints it, exits 1 on non-200/errors) and the
+  `qk_socket`/`qk_bind`/`qk_connect`/`qk_sendto`/`qk_recvfrom` wrappers with
+  `qk_htons`/`qk_htonl` and socket `qk_strerror` strings. The initrd now
+  has 30 files (12 without userland, 4 tiny); the minimal distro 25; the
+  suite passes 182/181/180 checks at 2048M/1536M/1024M. The e1000 TX
+  descriptor-reuse bug and the user-CR3 MMIO fault are fixed (see Fixed).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -431,19 +470,24 @@ All notable user-visible changes are recorded here. The format follows
   the i440fx bridge, `net` showing the e1000 MAC at `00:03.0` and
   unconfigured IPv4, `dhcp` obtaining `10.0.2.15`/`255.255.255.0`/
   `10.0.2.2`/`10.0.2.3`, `net` confirming it, and `ping 10.0.2.2` and
-  `ping 10.0.2.2 2` receiving every echo reply);
-  defaults to `-m 2048M` (178 checks; `QEMU_MEM=1536M` gives 177,
-  `QEMU_MEM=1024M` gives 176), and CI runs the 2048M and 1536M matrices.
+  `ping 10.0.2.2 2` receiving every echo reply) and the socket scenarios
+  (`run /bin/socktest UDP_PORT TCP_PORT CLOSED_PORT` reporting `12 passed, 0
+  failed` against host HTTP and UDP-echo servers reached through slirp, and
+  `run /bin/wget http://10.0.2.2:PORT/hello.txt /dl.txt` printing `HTTP/1.0
+  200 OK` and `saved 21 bytes`, followed by `cat /dl.txt` returning `hello
+  from the socket`);
+  defaults to `-m 2048M` (182 checks; `QEMU_MEM=1536M` gives 181,
+  `QEMU_MEM=1024M` gives 180), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
-  `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/etc/motd`,
-  `/lib/modules/hello.ko` (the example loadable module) plus
+  `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
+  `/etc/motd`, `/lib/modules/hello.ko` (the example loadable module) plus
   `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
   `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`, `/bin/wc`,
-  `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv` and `/bin/uname` when
-  `qiming-userland` is present, plus the demo repository `/repo/index.json`
-  and `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (28 files; the boot log
-  reports `ramfs mounted at / (28 files, ...)`, or 11 without the userland
-  checkout, or 4 with every Kconfig symbol off).
+  `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv`, `/bin/uname` and
+  `/bin/wget` when `qiming-userland` is present, plus the demo repository
+  `/repo/index.json` and `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (30
+  files; the boot log reports `ramfs mounted at / (30 files, ...)`, or 12
+  without the userland checkout, or 4 with every Kconfig symbol off).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `tools/mkfs.py` QFS1 data disk image builder,
   `tools/mkpkg.py` `.qpk`/repository builder (the `/repo` demo),
@@ -458,6 +502,17 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Fixed
 
+- The e1000 driver reused TX descriptors incorrectly: `nic_tx_frame()` waited
+  for a used descriptor's DD bit and then returned `-1` when it was set, so
+  after the 8-entry ring filled once every subsequent frame (SYN, ACK, data)
+  silently failed to send and TCP connections timed out. The ring now tracks
+  `tx_used[]`, waits only for a previously used slot, and reuses it; the
+  socket tests and `wget` then pass. Relatedly, the NIC MMIO window is now
+  mapped in the shared high-half page tables (`PCI_MMIO_BASE =
+  0xFFFFFF8200000000` in `kernel/layout.h`, `paging_map()` accepts
+  supervisor high-half addresses), because the old low-half mapping existed
+  only in the kernel PML4 and user processes faulted on the first e1000
+  register access from a socket syscall.
 - `kernel/userprog.asm` hardcoded `incbin "build/initrd.img"` and
   `"build/user/fault.elf"`, so a build with a custom `BUILD=...` directory
   (as used by `distro/minimal`) still embedded the default `build/` tree's
@@ -525,7 +580,7 @@ All notable user-visible changes are recorded here. The format follows
   only the file's `size` bytes).
 - `scripts/test.py`: two truncation checks compared against literal
   backslash-`r`-backslash-`n` instead of CRLF; the ramfs boot check now
-  accepts 4, 5, 7, 8, 10, 11, 12, 18, 20, 21, 22, 23, 24, 26, 27 or 28 files
+  accepts 4, 5, 7, 8, 10, 11, 12, 18, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29 or 30 files
   so the boot checks run in every configuration.
 - `scripts/test.py` required a particular interleaving of the two `demo`
   threads (`demo1 step 2` before `demo2 step 4`); under timer preemption
