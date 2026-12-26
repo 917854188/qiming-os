@@ -582,6 +582,25 @@ All notable user-visible changes are recorded here. The format follows
   and a write/read-back round trip (six new checks); the suite reports
   213/212/211 checks at 2048M/1536M/1024M (the initrd is unchanged: 38 files,
   15 without userland, 6 tiny; minimal distro 32 files).
+- USB mass storage and a fifth QEMU session (M5 slice 5.9): new
+  `kernel/usbmsd.c` implements the Bulk-Only Transport (CBW/CSW) with the
+  SCSI transparent command set over the UHCI bulk endpoints (`TEST UNIT
+  READY`, `INQUIRY`, `READ CAPACITY (10)`, `READ (10)`, `WRITE (10)`,
+  `SYNCHRONIZE CACHE (10)`), one 512-byte sector per command. `usb_bulk_transfer`
+  in `usb.c` moves up to 512 bytes as a chain of max-packet TDs on the shared
+  control queue head, polls the transfer descriptors without relying on timer
+  interrupts (so it also works while interrupts are masked around a QFS table
+  update) and retries NAKs; `usb_enumerate` attaches interfaces with class
+  `08/06/50` and registers the disk as `usb0` with the INQUIRY product string.
+  Because USB devices are enumerated after the block layer's QFS scan,
+  `usb_msd_attach` mounts the new disk at `/disk` when no QFS1 volume is
+  mounted yet (`qfs: mounted usb0 at /disk`). `scripts/test.py` adds a fifth
+  QEMU session with `-drive if=none,id=usbdisk,format=raw,file=... -device
+  usb-storage,drive=usbdisk` over a copy of the populated QFS1 disk and checks
+  the USB/MSD boot lines, the QFS1 mount, `lsblk`, `blkread usb0 0` (QFS1
+  magic), a persisted file and a write/read-back round trip (six new checks);
+  the suite reports 219/218/217 checks at 2048M/1536M/1024M (the initrd is
+  unchanged: 38 files, 15 without userland, 6 tiny; minimal distro 32 files).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -663,9 +682,11 @@ All notable user-visible changes are recorded here. The format follows
   `-device rtl8139` checks the RTL8139 boot line, DHCP, `net` status and
   `ping 10.0.2.2`; a fourth QEMU session with `-device ich9-ahci` checks
   the `ahci0` boot lines, the QFS1 mount on `ahci0`, `lsblk`, `blkread`,
-  a persistent file and a write/read-back round trip;
-  defaults to `-m 2048M` (213 checks; `QEMU_MEM=1536M` gives 212,
-  `QEMU_MEM=1024M` gives 211), and CI runs the 2048M and 1536M matrices.
+  a persistent file and a write/read-back round trip; a fifth QEMU session
+  with `-device usb-storage` checks the `usb0` boot lines, the QFS1 mount on
+  `usb0`, `lsblk`, `blkread`, a persistent file and a write/read-back round
+  trip; defaults to `-m 2048M` (219 checks; `QEMU_MEM=1536M` gives 218,
+  `QEMU_MEM=1024M` gives 217), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
   `/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`,

@@ -32,7 +32,7 @@ QEMU_MEM = os.environ.get("QEMU_MEM", "2048M")
 
 class Session:
     def __init__(self, mem=None, disk=None, hostfwd=None, nic=None,
-                 ahci_disk=None):
+                 ahci_disk=None, usb_disk=None):
         cmd = [
             QEMU,
             "-drive", "format=raw,file=" + IMAGE,
@@ -46,6 +46,12 @@ class Session:
                 "-drive", "if=none,id=ahcidisk,format=raw,file=" + ahci_disk,
                 "-device", "ich9-ahci,id=ahci",
                 "-device", "ide-hd,drive=ahcidisk,bus=ahci.0",
+            ]
+        if usb_disk:
+            # USB mass-storage disk behind the UHCI root hub (M5 slice 5.9).
+            cmd += [
+                "-drive", "if=none,id=usbdisk,format=raw,file=" + usb_disk,
+                "-device", "usb-storage,drive=usbdisk",
             ]
         if hostfwd:
             # Forward a host TCP port to a guest listening socket (used by
@@ -1393,6 +1399,45 @@ def main():
             s4.close()
             try:
                 os.unlink(ahci_disk)
+            except OSError:
+                pass
+
+
+    # Fifth QEMU boot: USB mass storage (M5 slice 5.9).  A copy of the QFS1
+    # disk is attached as a USB mass-storage device behind the UHCI root hub
+    # and must appear as block device usb0 and mount at /disk.
+    usb_fd, usb_disk = tempfile.mkstemp(prefix="qiming-usb-", suffix=".img")
+    os.close(usb_fd)
+    shutil.copyfile(data_disk, usb_disk)
+    s5 = Session(usb_disk=usb_disk)
+    try:
+        end5 = s5.wait_prompt(BOOT_TIMEOUT)
+        boot5 = s5.snapshot()[:end5].decode(errors="replace")
+        s5.cursor = end5 + len(PROMPT.encode())
+        check("usb-msd: mass-storage device enumerated and registered as usb0",
+              "[ ok ] usb-msd: usb0: " in boot5
+              and "QEMU HARDDISK (1024 sectors)" in boot5, boot5)
+        check("usb-msd: QFS1 filesystem on usb0 mounts at /disk",
+              "[ ok ] qfs: mounted usb0 at /disk" in boot5, boot5)
+        out = s5.command("lsblk", timeout=10.0)
+        check("usb-msd: lsblk lists usb0",
+              "usb0" in out and "1024" in out, out)
+        out = s5.command("blkread usb0 0", timeout=10.0)
+        check("usb-msd: blkread reads the QFS1 superblock through BOT/SCSI",
+              "sector 0: 51 46 53 31" in out, out)
+        out = s5.command("run /bin/cat /disk/kept.txt", timeout=20.0)
+        check("usb-msd: persistent QFS1 file readable from the USB disk",
+              "moved" in out and "exited with status 0" in out, out)
+        out = s5.command(
+            'run /bin/sh -c "echo usb-ok > /disk/usb.txt; '
+            'cat /disk/usb.txt"', timeout=20.0)
+        check("usb-msd: QFS1 write and read back on the USB disk",
+              "usb-ok" in out and "exited with status 0" in out, out)
+    finally:
+        if not keep:
+            s5.close()
+            try:
+                os.unlink(usb_disk)
             except OSError:
                 pass
 

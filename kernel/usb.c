@@ -309,6 +309,96 @@ static int usb_control(int addr, int ep0_max, int low_speed, u8 bm,
     return -1;
 }
 
+/* Bulk transfer over the control queue head: the buffer is split into
+ * max-packet TDs chained breadth-first, each with its own data toggle.  The
+ * transfer is polled (no dependency on timer interrupts, so it also works
+ * while interrupts are masked around a block-layer operation) and retried
+ * while the device answers NAK.  Returns the number of bytes transferred
+ * (IN: received, OUT: len) or -1. */
+int usb_bulk_transfer(const struct usb_bulk_endpoint *ep, int in, u8 *buf,
+                      u16 len, int *toggle)
+{
+    if (!g_ready || !ep || !buf || !toggle || len == 0)
+        return -1;
+    if (len > 512)
+        return -1;
+    u16 mps = in ? ep->ep_in_max : ep->ep_out_max;
+    if (mps == 0 || mps > 64)
+        mps = 64;
+    int nt = (int)((len + mps - 1) / mps);
+    if (nt <= 0 || nt > 8)
+        return -1;
+    u8 epnum = in ? ep->ep_in : ep->ep_out;
+    if (!(epnum & 0x0F))
+        return -1;
+    struct uhci_qh *qc = qh_ctrl();
+    for (int attempt = 0; attempt < 400; attempt++) {
+        int off = 0;
+        for (int i = 0; i < nt; i++) {
+            u16 chunk = (u16)(len - off > mps ? mps : len - off);
+            u32 link = (i == nt - 1) ? QH_TERM
+                                     : (dma_phys(td_at(i + 1)) | TD_DEPTH);
+            td_prepare(td_at(i), link, in ? TD_PID_IN : TD_PID_OUT,
+                       (u8)(ep->addr & 0x7F), (u8)(epnum & 0x0F),
+                       (*toggle ^ (i & 1)) != 0, ep->low_speed,
+                       dma_phys(buf + off), chunk, i == nt - 1 ? 1 : 0);
+            off += chunk;
+        }
+        __asm__ volatile("" ::: "memory");
+        qc->vert = dma_phys(td_at(0));
+        __asm__ volatile("" ::: "memory");
+        int err = 0, nak = 0, shortpkt = 0;
+        u32 got = 0;
+        for (u32 spins = 0; spins < 2000000u; spins++) {
+            err = 0;
+            nak = 0;
+            shortpkt = 0;
+            got = 0;
+            int active = 0;
+            for (int i = 0; i < nt; i++) {
+                u32 st = td_at(i)->status;
+                if (st & TD_NAK) {
+                    nak = 1;
+                    break;
+                }
+                if (st & TD_ACTIVE) {
+                    active = 1;
+                    continue;
+                }
+                if (st & TD_ERR) {
+                    err = 1;
+                    break;
+                }
+                u16 want = (u16)(len - (u16)(i * mps) > mps
+                                     ? mps
+                                     : len - (u16)(i * mps));
+                u32 n = (st & 0x7FFu) + 1u;
+                if (n > want)
+                    n = want;
+                got += n;
+                if (n < want)
+                    shortpkt = 1;
+            }
+            if (err || nak || !active || shortpkt)
+                break;
+            __asm__ volatile("pause");
+        }
+        qc->vert = QH_TERM;
+        __asm__ volatile("" ::: "memory");
+        if (err)
+            return -1;
+        if (nak) {
+            for (volatile u32 z = 0; z < 2000u; z++)
+                __asm__ volatile("pause");
+            continue;
+        }
+        u32 completed = (got + mps - 1) / mps;
+        *toggle ^= (int)(completed & 1u);
+        return in ? (int)got : (int)len;
+    }
+    return -1;
+}
+
 static u8 *usb_bt_evt_buf(void)
 {
     return g_data + USB_DATA_BT_EVT;
@@ -638,6 +728,20 @@ static int usb_enumerate(const char *loc, int addr, int low_speed, int depth)
     if ((dev_class == 0xE0 && dev_sub == 0x01 && dev_proto == 0x01) ||
         (if_class == 0xE0 && if_sub == 0x01 && if_proto == 0x01))
         usb_bt_attach(d, idx);
+
+    if (if_class == 8 && if_sub == 6 && if_proto == 0x50) {
+        struct usb_bulk_endpoint be;
+        memset(&be, 0, sizeof(be));
+        be.addr = addr;
+        be.low_speed = low_speed;
+        be.ep0_max = ep0;
+        be.ep_in = ep_bulk_in;
+        be.ep_out = ep_bulk_out;
+        be.if_num = if_num;
+        be.ep_in_max = ep_bulk_in_max;
+        be.ep_out_max = ep_bulk_out_max;
+        usb_msd_attach(&be, product);
+    }
 
     if (if_class == 9) {
         d->is_hub = 1;

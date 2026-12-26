@@ -18,7 +18,7 @@ kernel and its distributions follow.
   `getcwd`, `chdir`, `getdents64`), pipes and descriptor redirection
   (`pipe`, `dup2`, `-EPIPE`, pipe ends inherited across `fork`/`execve`, a
   pipe demo in `/sbin/init`), a block layer (ramdisk `ram0`, ATA PIO `ata0`
-  and `ata1`, and SATA behind an AHCI controller as `ahci0`), a persistent **QFS1** filesystem on the second IDE disk
+  and `ata1`, SATA behind an AHCI controller as `ahci0`, and USB mass storage as `usb0`), a persistent **QFS1** filesystem on the second IDE disk
   (`build/data.img`, mounted at `/disk` — files survive a reboot) with the
   `mkdir`/`unlink` syscalls, signal delivery (`kill`, `SIGCHLD` on child
   exit; `gettimeofday`, `fchdir`, `waitpid`), signal handlers (`sigaction`
@@ -59,9 +59,9 @@ kernel and its distributions follow.
 boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
-            ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO, AHCI),
+            ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO, AHCI, USB mass storage),
             PCI networking (pci.c, net.c: e1000 and RTL8139), DNS resolver (dns.c), socket layer (sock.c),
-            USB UHCI host controller and HID keyboard (usb.c), Bluetooth host
+            USB UHCI host controller, HID keyboard and mass storage (usb.c, usbmsd.c), Bluetooth host
             stack (bt.c),
             loadable kernel modules (module.c, modules/hello.c), SYSCALL
             entry, self-tests
@@ -119,7 +119,7 @@ five `Kconfig` symbols (`USERLAND`, `DEMO_REPO`, `EMBEDDED_TESTS`, `DEV`,
 `QFS`), `make oldconfig` keeps answers and adds new symbols, and
 `make mrproper` removes `.config` plus the build directory. With no
 `.config` every symbol takes its default (the full build); turning all five
-off gives a tiny build with a 6-file initrd and a ~145 KB kernel that boots
+off gives a tiny build with a 6-file initrd and a ~150 KB kernel that boots
 to the kernel shell. See [docs/kconfig.md](docs/kconfig.md).
 
 The example loadable kernel module is packed as `/lib/modules/hello.ko`.
@@ -187,6 +187,13 @@ the same image comes up as `ahci0` through the polled AHCI driver
 (`kernel/ahci.c`), found by PCI class `01/06/01`, and QFS1 mounts it at
 `/disk` just like `ata1`; `lsblk` lists the device and `blkread ahci0 0`
 reads its superblock.
+
+With `-drive if=none,id=usbdisk,format=raw,file=... -device
+usb-storage,drive=usbdisk` a QFS1 image attached as a USB mass-storage
+device appears as `usb0` through the Bulk-Only Transport driver
+(`kernel/usbmsd.c`, interface class `08/06/50`), which mounts it at `/disk`
+when no other QFS1 volume was found; `lsblk` lists `usb0` and `blkread
+usb0 0` reads its superblock.
 
 Documentation:
 

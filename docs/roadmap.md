@@ -235,7 +235,10 @@ driver (`10ec:8139`, I/O BAR, 8 KiB RX ring and four TX buffers in
 session using `-device rtl8139`. Slice 5.8 adds a polled AHCI SATA driver
 (`kernel/ahci.c`, `pci_find_class`, block devices `ahci0`..`ahci5`) and a
 fourth QEMU session with `-device ich9-ahci` and `ide-hd` over the QFS1
-disk. The suite passes 213/212/211 checks at 2048M/1536M/1024M (initrd 38
+disk. Slice 5.9 adds a USB mass-storage driver (`kernel/usbmsd.c`: Bulk-Only
+Transport with SCSI commands over the UHCI bulk endpoints, block device
+`usb0`) and a fifth QEMU session with `-device usb-storage` over the QFS1
+disk. The suite passes 219/218/217 checks at 2048M/1536M/1024M (initrd 38
 files, 15 without userland, 6 tiny; minimal distro 32 files).
 
 - Networking: e1000 driver, ARP/IPv4/ICMP/DHCP (**done, slice 5.0**);
@@ -260,6 +263,10 @@ files, 15 without userland, 6 tiny; minimal distro 32 files).
 - USB: UHCI host controller, device/hub enumeration, HID boot keyboard and
   the `lsusb` shell command (**done, slice 5.5**; remaining: more transfer
   types, hubs beyond depth 2).
+- USB mass storage: Bulk-Only Transport (CBW/CSW), SCSI `INQUIRY`/`TEST UNIT
+  READY`/`READ CAPACITY (10)`/`READ`/`WRITE (10)`/`SYNCHRONIZE CACHE`,
+  `usb_bulk_transfer` with chained TDs, block device `usb0`, QFS1 on a USB
+  disk and a fifth QEMU session (**done, slice 5.9**).
 - Bluetooth host stack: HCI, L2CAP, SDP client/server, RFCOMM, virtual HCI
   controller and USB HCI transport hooks (**done, slice 5.6**; remaining:
   GATT and real Bluetooth hardware validation).

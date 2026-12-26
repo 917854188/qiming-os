@@ -214,6 +214,13 @@ summary and `qfs: mounted ahci0 at /disk`, `lsblk` must list `ahci0`,
 /disk/kept.txt` must read a file written in the earlier IDE sessions, and
 `run /bin/sh -c "echo ahci-ok > /disk/ahci.txt; cat /disk/ahci.txt"` must
 round-trip through the SATA disk (six new checks).
+A fifth QEMU session boots with a copy of the QFS1 disk behind `-device
+usb-storage,drive=usbdisk` on the UHCI controller; the boot log must report
+`[ ok ] usb-msd: usb0: QEMU HARDDISK (1024 sectors)` and `qfs: mounted usb0
+at /disk`, `lsblk` must list `usb0`, `blkread usb0 0` must print the QFS1
+magic `51 46 53 31`, `run /bin/cat /disk/kept.txt` must read a file written
+in the earlier sessions, and `run /bin/sh -c "echo usb-ok > /disk/usb.txt;
+cat /disk/usb.txt"` must round-trip through the USB disk (six new checks).
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -237,11 +244,11 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 213 checks (with the userland checkout; the kernel-only build
+reports 219 checks (with the userland checkout; the kernel-only build
 without it is not part of the automated matrix). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(212 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (211 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(218 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (217 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with

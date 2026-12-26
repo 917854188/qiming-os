@@ -79,7 +79,7 @@ make
 
 Tiny build — everything off (6 initrd files: `/sbin/init`, `/bin/hello`,
 `/etc/hosts`, `/etc/motd`, `/etc/passwd`, `/lib/modules/hello.ko`; about a
-145 KB kernel; boots to the kernel shell):
+150 KB kernel; boots to the kernel shell):
 
 ```sh
 printf '1\n2\n3\n4\n5\ns\n' | make menuconfig
