@@ -369,6 +369,19 @@ All notable user-visible changes are recorded here. The format follows
   initrd now carries 28 files (11 without userland, 4 with every Kconfig
   symbol off); the suite passes 171/170/169 checks at 2048M/1536M/1024M, the
   ISO smoke test expects 28 files and the minimal distro 24 files.
+- PCI enumeration and IPv4 networking (M5 slice 5.0): new `kernel/pci.c`/
+  `pci.h` (CF8/CFC configuration-space access, `pci_find`, `pci_list`, and the
+  `lspci` shell command) and `kernel/net.c`/`net.h` — a polled e1000 driver
+  (BAR0 mapped at `PCI_MMIO_BASE = 0xE0000000` with `PTE_PCD`/`PTE_PWT`, MAC
+  read from the EEPROM/RAH registers, 8-entry RX and TX descriptor rings),
+  ARP (8-entry cache), IPv4/ICMP echo, and a DHCP client
+  (DISCOVER/OFFER/REQUEST/ACK, options 1/3/6/53/54) with the `net`,
+  `dhcp` and `ping IP [COUNT]` shell commands. `outl`/`inl` were added to
+  `io.h` and `PTE_PWT`/`PTE_PCD` to `paging.h`. QEMU's default e1000 NIC
+  works with user-mode networking (`10.0.2.15`, `255.255.255.0`,
+  `10.0.2.2`, `10.0.2.3`). The initrd is unchanged at 28 files (11 without
+  userland, 4 tiny); the suite passes 178/177/176 checks at
+  2048M/1536M/1024M.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -413,9 +426,14 @@ All notable user-visible changes are recorded here. The format follows
   command counting its calls and receiving its argument, a duplicate
   `insmod` rejected as already loaded, `rmmod hello` running the exit and
   unloading it, `hello` then reported as an unknown command, a missing
-  module path failing, and `help` listing `insmod`/`rmmod`/`lsmod`);
-  defaults to `-m 2048M` (171 checks; `QEMU_MEM=1536M` gives 170,
-  `QEMU_MEM=1024M` gives 169), and CI runs the 2048M and 1536M matrices.
+  module path failing, and `help` listing `insmod`/`rmmod`/`lsmod`) and
+  the network scenarios (`lspci` listing `8086:100e`/`Ethernet controller` and
+  the i440fx bridge, `net` showing the e1000 MAC at `00:03.0` and
+  unconfigured IPv4, `dhcp` obtaining `10.0.2.15`/`255.255.255.0`/
+  `10.0.2.2`/`10.0.2.3`, `net` confirming it, and `ping 10.0.2.2` and
+  `ping 10.0.2.2 2` receiving every echo reply);
+  defaults to `-m 2048M` (178 checks; `QEMU_MEM=1536M` gives 177,
+  `QEMU_MEM=1024M` gives 176), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/etc/motd`,
   `/lib/modules/hello.ko` (the example loadable module) plus

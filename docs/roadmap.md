@@ -204,10 +204,18 @@ and the kernel shell being replaced by `/bin/sh` running as pid 1 in ring
 - Exit criteria: a fresh Debian/Ubuntu box can `git clone` + `make iso` and
   boot the result in QEMU; a third-party `distro/minimal` fork recipe works.
 
-## M5 — Beyond v0.1
+## M5 — Beyond v0.1 (in progress)
 
-- Networking: e1000/rtl8139 driver, ARP/IPv4/ICMP/UDP/TCP, sockets, minimal
-  HTTP client; more QEMU devices.
+Status (2026-12-26): slice 5.0 adds PCI configuration access
+(`kernel/pci.c`, `lspci`), a polled e1000 driver (`kernel/net.c`), ARP,
+IPv4/ICMP echo and a DHCP client, with the `net`, `dhcp` and `ping IP
+[COUNT]` shell commands; QEMU's default e1000 NIC works with user-mode
+networking. The suite passes 178/177/176 checks at 2048M/1536M/1024M
+(initrd unchanged at 28 files, 11 without userland, 4 tiny).
+
+- Networking: e1000 driver, ARP/IPv4/ICMP/DHCP (**done, slice 5.0**;
+  remaining: UDP/TCP sockets, a minimal HTTP client, rtl8139 and other QEMU
+  devices, interrupt-driven RX).
 - SMP, ACPI, APIC/IOAPIC timers, multi-user permissions, dynamic linker,
   POSIX threading (clone), signals expanded.
 - Portability: factor `arch/x86_64` cleanly, explore riscv64/arm64; LTS

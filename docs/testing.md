@@ -139,6 +139,17 @@ module's registered command (call 1, then call 2 with `arg: again`); a second
 failed`); `rmmod hello` runs the module exit and prints `[module] unloaded
 hello`; `hello` then reports `unknown command`; `insmod
 /lib/modules/missing.ko` fails; and `help` lists `insmod`/`rmmod`/`lsmod`.
+PCI and networking are checked against QEMU's default e1000 NIC and slirp
+user-mode network: `lspci` lists `8086:100e` as an `Ethernet controller`
+(and the `8086:1237` host bridge); `net` shows
+`net: e1000 at 00:03.0, mac 52:54:00:12:34:56, link up` and
+`net: ip not configured`; `dhcp` prints
+`net: dhcp: ip 10.0.2.15 netmask 255.255.255.0 gateway 10.0.2.2 dns 10.0.2.3`;
+`net` then reports that lease; `ping 10.0.2.2` gets
+`ping: reply from 10.0.2.2: seq 1 bytes=56 ttl=255 time 0 ms` and
+`ping: 1 sent, 1 received, 0% loss`; and `ping 10.0.2.2 2` receives both
+echo replies (`2 sent, 2 received, 0% loss`). The boot log check for
+`[ ok ] net: e1000 at 00:03.0, ...` is part of the boot assertions.
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -162,11 +173,11 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 171 checks (with the userland checkout; the kernel-only build
+reports 178 checks (with the userland checkout; the kernel-only build
 without it is not part of the automated matrix). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(170 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (169 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(177 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (176 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with

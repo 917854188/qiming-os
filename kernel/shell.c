@@ -18,6 +18,8 @@
 #include "blk.h"
 #include "qfs.h"
 #include "module.h"
+#include "pci.h"
+#include "net.h"
 
 #define LINE_MAX 128
 #define DYN_CMD_MAX 8
@@ -122,6 +124,10 @@ static void cmd_help(void)
     kprintf("  insmod PATH  load an ELF64 kernel module\n");
     kprintf("  rmmod NAME   unload a kernel module\n");
     kprintf("  lsmod        list loaded kernel modules\n");
+    kprintf("  lspci        list PCI devices\n");
+    kprintf("  net          show the e1000 NIC, MAC address and IPv4 configuration\n");
+    kprintf("  dhcp         configure IPv4 on the e1000 NIC with DHCP\n");
+    kprintf("  ping IP [COUNT]  send ICMP echo requests\n");
     for (int i = 0; i < DYN_CMD_MAX; i++) {
         if (dyn_cmds[i].used)
             kprintf("  %s (module command)\n", dyn_cmds[i].name);
@@ -312,6 +318,26 @@ static void cmd_cat(char *arg)
         console_write_n((const char *)data, (size_t)size);
     if (size == 0 || data[size - 1] != '\n')
         kprintf("\n");
+}
+
+static void cmd_lspci(void)
+{
+    pci_list();
+}
+
+static void cmd_net(void)
+{
+    net_status();
+}
+
+static void cmd_dhcp(void)
+{
+    net_dhcp();
+}
+
+static void cmd_ping(char *arg)
+{
+    net_ping_cmd(arg);
 }
 
 static void cmd_lsblk(void)
@@ -602,6 +628,14 @@ static void shell_exec(char *cmdline)
         cmd_ls(arg);
     } else if (strcmp(cmd, "cat") == 0) {
         cmd_cat(arg);
+    } else if (strcmp(cmd, "lspci") == 0) {
+        cmd_lspci();
+    } else if (strcmp(cmd, "net") == 0) {
+        cmd_net();
+    } else if (strcmp(cmd, "dhcp") == 0) {
+        cmd_dhcp();
+    } else if (strcmp(cmd, "ping") == 0) {
+        cmd_ping(arg);
     } else if (strcmp(cmd, "lsblk") == 0) {
         cmd_lsblk();
     } else if (strcmp(cmd, "blkread") == 0) {

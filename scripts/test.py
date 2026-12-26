@@ -181,6 +181,9 @@ def main():
         check("dev: character devices created under /dev",
               "[ ok ] dev: /dev/null, /dev/zero, /dev/console, /dev/tty, "
               "/dev/tty0, /dev/ttyS0, /dev/kbd0, /dev/mem" in boot, boot)
+        check("net: e1000 NIC initialised with its MAC address",
+              "[ ok ] net: e1000 at 00:03.0, mac 52:54:00:12:34:56, link up" in boot,
+              boot)
         check("interrupts / scheduler initialised", "[ ok ] scheduler" in boot)
         check("paging: physmap extended beyond boot window",
               "physmap covers" in boot and "high at 0x" in boot, boot)
@@ -253,6 +256,36 @@ def main():
         out = s.command("blkread ata0 64 1")
         check("blkread: ata0 LBA 64 carries the QMKB header",
               "sector 64:" in out and "51 4d 4b 42 01" in out, out)
+
+        out = s.command("lspci")
+        check("lspci: e1000 and other PCI devices listed",
+              "8086:100e" in out and "Ethernet controller" in out
+              and "8086:1237" in out, out)
+
+        out = s.command("net")
+        check("net: NIC status shows MAC and unconfigured IPv4",
+              "net: e1000 at 00:03.0, mac 52:54:00:12:34:56, link up" in out
+              and "net: ip not configured" in out, out)
+
+        out = s.command("dhcp", timeout=15.0)
+        check("dhcp: e1000 obtains an IPv4 lease from QEMU slirp",
+              "net: dhcp: ip 10.0.2.15 netmask 255.255.255.0 gateway 10.0.2.2 "
+              "dns 10.0.2.3" in out, out)
+
+        out = s.command("net")
+        check("net: IPv4 configuration visible after DHCP",
+              "net: ip 10.0.2.15 netmask 255.255.255.0 gateway 10.0.2.2 "
+              "dns 10.0.2.3" in out, out)
+
+        out = s.command("ping 10.0.2.2", timeout=15.0)
+        check("ping: ICMP echo to the slirp gateway succeeds",
+              "ping: reply from 10.0.2.2: seq 1 bytes=56" in out
+              and "ping: 1 sent, 1 received, 0% loss" in out, out)
+
+        out = s.command("ping 10.0.2.2 2", timeout=15.0)
+        check("ping: two echoes are sent and received",
+              "bytes=56" in out and out.count("ping: reply from 10.0.2.2:") == 2
+              and "ping: 2 sent, 2 received, 0% loss" in out, out)
 
         out = s.command("bogus-command")
         check("unknown command handled", "unknown command" in out, out)

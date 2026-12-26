@@ -7,6 +7,8 @@
 #define PTE_PRESENT 1ULL
 #define PTE_RW      2ULL
 #define PTE_USER    4ULL
+#define PTE_PWT     0x08ULL
+#define PTE_PCD     0x10ULL
 #define PTE_PS      0x80ULL
 
 /*

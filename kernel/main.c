@@ -23,6 +23,7 @@
 #include "proc.h"
 #include "syscall.h"
 #include "shell.h"
+#include "net.h"
 
 static void print_banner(void)
 {
@@ -87,6 +88,8 @@ void kernel_main(boot_info_t *bi)
 #ifdef CONFIG_QFS
     qfs_init();
 #endif
+    /* 4c. PCI enumeration and the e1000 NIC. */
+    net_init();
 
     /* 5. Interrupt infrastructure. Interrupts stay disabled until the end. */
     idt_init();

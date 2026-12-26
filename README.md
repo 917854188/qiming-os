@@ -31,7 +31,9 @@ kernel and its distributions follow.
   (`SIGSTOP`/`SIGTSTP`/`SIGCONT`, `wait4` `WNOHANG`/`WUNTRACED`/`WCONTINUED`,
   Ctrl-Z, and `sh` `&`/`jobs`/`fg`/`bg`), loadable kernel modules
   (`insmod`/`rmmod`/`lsmod`, ELF64 relocatable objects such as
-  `/lib/modules/hello.ko`), and userland
+  `/lib/modules/hello.ko`), PCI enumeration and a polled e1000 network
+  driver with ARP, ICMP `ping` and DHCP (`lspci`, `net`, `dhcp`, `ping`
+  shell commands), and userland
   programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
@@ -49,8 +51,8 @@ boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
             ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO),
-            loadable kernel modules (module.c, modules/hello.c), SYSCALL
-            entry, self-tests
+            PCI/e1000 networking (pci.c, net.c), loadable kernel modules
+            (module.c, modules/hello.c), SYSCALL entry, self-tests
 user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
             hello.c (/bin/hello, loaded by execve), sigtest.c (/bin/sigtest,
             signal/small-syscall checks), heaptest.c (/bin/heaptest, brk/mmap
@@ -110,6 +112,12 @@ The example loadable kernel module is packed as `/lib/modules/hello.ko`.
 In the kernel shell, `insmod /lib/modules/hello.ko` loads it and registers
 the `hello [ARG]` command; `lsmod` lists loaded modules and `rmmod hello`
 runs its exit function and unloads it. See [kernel/modules/hello.c](kernel/modules/hello.c).
+
+Networking: `lspci` lists PCI devices and `net` shows the e1000 NIC (QEMU's
+default NIC, MAC `52:54:00:12:34:56`) and IPv4 state. `dhcp` runs the DHCP
+client against QEMU's user-mode network and `ping 10.0.2.2` sends ICMP echo
+requests; the driver is polled and ARP/ICMP/DHCP run in the kernel, there is
+no socket API yet (see [docs/roadmap.md](docs/roadmap.md), M5).
 
 `build/data.img` is a 512 KiB QFS1 filesystem attached as the second IDE disk
 (`ata1`) and mounted at `/disk` at boot. The kernel shell's `mkfs [DEV]` and
