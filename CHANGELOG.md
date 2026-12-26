@@ -614,6 +614,27 @@ All notable user-visible changes are recorded here. The format follows
   session with `-netdev user,id=net0 -device
   e1000e,netdev=net0,mac=52:54:00:12:34:56` and checks the e1000e boot line,
   the DHCP lease, `net` status and `ping 10.0.2.2` (four new checks).
+- NVMe (NVM Express) controller driver and a seventh QEMU session (M5
+  slice 6.0): new `kernel/nvme.c`/`nvme.h` finds an NVMe controller with
+  `pci_find_class(0x01, 0x08, 0x02)`, maps its 64-bit BAR0 at
+  `NVME_MMIO_BASE` (16 KiB in the shared high-half window after the AHCI
+  ABAR), resets and enables the controller (`CC.EN`, 64-byte submission /
+  16-byte completion entries), programs the 8-entry admin queues (`AQA`,
+  `ASQ`, `ACQ`), runs `Identify` controller/namespace 1 (serial, model,
+  `NSZE` and the LBA format, which must be 512-byte sectors) and creates the
+  8-entry I/O completion and submission queues. I/O commands (NVM Read
+  `0x02`, Write `0x01`, Flush `0x00`) move one 512-byte sector per command
+  through a page-aligned PRP1 buffer, wait for the completion entry's phase
+  tag and ring the CQ/SQ doorbells; writes end with an NVM Flush. Namespace
+  1 is registered as block device `nvme0` (`blk_init` probes ATA, AHCI and
+  then NVMe) so QFS1 mounts it at `/disk`. The suite reports 229/228/227
+  checks at 2048M/1536M/1024M (the initrd is unchanged: 38 files, 15 without
+  userland, 6 tiny; minimal distro 32 files). `scripts/test.py` adds a
+  seventh QEMU session with `-drive if=none,id=nvmedisk,... -device
+  nvme,id=nvme0,serial=QIMING0 -device nvme-ns,drive=nvmedisk,bus=nvme0`
+  over a copy of the QFS1 disk and checks the controller/namespace boot
+  lines, the QFS1 mount on `nvme0`, `lsblk`, `blkread nvme0 0`, a persisted
+  file and a write/read-back round trip (six new checks).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -699,9 +720,11 @@ All notable user-visible changes are recorded here. The format follows
   with `-device usb-storage` checks the `usb0` boot lines, the QFS1 mount on
   `usb0`, `lsblk`, `blkread`, a persistent file and a write/read-back round
   trip; a sixth QEMU session with `-device e1000e` checks the `e1000e` boot
-  line, DHCP, `net` status and `ping`; defaults to `-m 2048M` (223 checks;
-  `QEMU_MEM=1536M` gives 222, `QEMU_MEM=1024M` gives 221), and CI runs the
-  2048M and 1536M matrices.
+  line, DHCP, `net` status and `ping`; a seventh QEMU session with `-device
+  nvme -device nvme-ns` checks the controller/namespace boot lines, the QFS1
+  mount on `nvme0`, `lsblk`, `blkread`, a persisted file and a write/read-back
+  round trip; defaults to `-m 2048M` (229 checks; `QEMU_MEM=1536M` gives 228,
+  `QEMU_MEM=1024M` gives 227), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
   `/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`,

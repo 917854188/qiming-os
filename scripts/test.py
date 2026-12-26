@@ -32,7 +32,7 @@ QEMU_MEM = os.environ.get("QEMU_MEM", "2048M")
 
 class Session:
     def __init__(self, mem=None, disk=None, hostfwd=None, nic=None,
-                 ahci_disk=None, usb_disk=None):
+                 ahci_disk=None, usb_disk=None, nvme_disk=None):
         cmd = [
             QEMU,
             "-drive", "format=raw,file=" + IMAGE,
@@ -52,6 +52,13 @@ class Session:
             cmd += [
                 "-drive", "if=none,id=usbdisk,format=raw,file=" + usb_disk,
                 "-device", "usb-storage,drive=usbdisk",
+            ]
+        if nvme_disk:
+            # NVMe namespace behind an NVMe controller (M5 slice 6.0).
+            cmd += [
+                "-drive", "if=none,id=nvmedisk,format=raw,file=" + nvme_disk,
+                "-device", "nvme,id=nvme0,serial=QIMING0",
+                "-device", "nvme-ns,drive=nvmedisk,bus=nvme0",
             ]
         if hostfwd:
             # Forward a host TCP port to a guest listening socket (used by
@@ -1472,6 +1479,46 @@ def main():
     finally:
         if not keep:
             s6.close()
+
+    # Seventh QEMU boot: the NVMe controller driver (M5 slice 6.0).  A copy
+    # of the QFS1 disk is attached as namespace 1 behind an NVMe controller
+    # and must appear as block device nvme0 and mount at /disk.
+    nvme_fd, nvme_disk = tempfile.mkstemp(prefix="qiming-nvme-", suffix=".img")
+    os.close(nvme_fd)
+    shutil.copyfile(data_disk, nvme_disk)
+    s7 = Session(nvme_disk=nvme_disk)
+    try:
+        end7 = s7.wait_prompt(BOOT_TIMEOUT)
+        boot7 = s7.snapshot()[:end7].decode(errors="replace")
+        s7.cursor = end7 + len(PROMPT.encode())
+        check("nvme: controller and namespace 1 initialised",
+              "[ ok ] nvme: controller at " in boot7
+              and "serial QIMING0" in boot7
+              and "[ ok ] nvme: nvme0: " in boot7
+              and "(1024 sectors)" in boot7, boot7)
+        check("nvme: QFS1 filesystem on nvme0 mounts at /disk",
+              "[ ok ] qfs: mounted nvme0 at /disk" in boot7, boot7)
+        out = s7.command("lsblk", timeout=10.0)
+        check("nvme: lsblk lists nvme0",
+              "nvme0" in out and "1024" in out, out)
+        out = s7.command("blkread nvme0 0", timeout=10.0)
+        check("nvme: blkread reads the QFS1 superblock through NVMe",
+              "sector 0: 51 46 53 31" in out, out)
+        out = s7.command("run /bin/cat /disk/kept.txt", timeout=15.0)
+        check("nvme: persistent QFS1 file readable from the NVMe disk",
+              "moved" in out and "exited with status 0" in out, out)
+        out = s7.command(
+            'run /bin/sh -c "echo nvme-ok > /disk/nvme.txt; '
+            'cat /disk/nvme.txt"', timeout=15.0)
+        check("nvme: QFS1 write and read back on the NVMe disk",
+              "nvme-ok" in out and "exited with status 0" in out, out)
+    finally:
+        if not keep:
+            s7.close()
+            try:
+                os.unlink(nvme_disk)
+            except OSError:
+                pass
 
     if not keep:
         try:

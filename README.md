@@ -18,7 +18,7 @@ kernel and its distributions follow.
   `getcwd`, `chdir`, `getdents64`), pipes and descriptor redirection
   (`pipe`, `dup2`, `-EPIPE`, pipe ends inherited across `fork`/`execve`, a
   pipe demo in `/sbin/init`), a block layer (ramdisk `ram0`, ATA PIO `ata0`
-  and `ata1`, SATA behind an AHCI controller as `ahci0`, and USB mass storage as `usb0`), a persistent **QFS1** filesystem on the second IDE disk
+  and `ata1`, SATA behind an AHCI controller as `ahci0`, NVMe as `nvme0`, and USB mass storage as `usb0`), a persistent **QFS1** filesystem on the second IDE disk
   (`build/data.img`, mounted at `/disk` — files survive a reboot) with the
   `mkdir`/`unlink` syscalls, signal delivery (`kill`, `SIGCHLD` on child
   exit; `gettimeofday`, `fchdir`, `waitpid`), signal handlers (`sigaction`
@@ -59,7 +59,7 @@ kernel and its distributions follow.
 boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
-            ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO, AHCI, USB mass storage),
+            ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO, AHCI, NVMe, USB mass storage),
             PCI networking (pci.c, net.c: e1000, e1000e and RTL8139), DNS resolver (dns.c), socket layer (sock.c),
             USB UHCI host controller, HID keyboard and mass storage (usb.c, usbmsd.c), Bluetooth host
             stack (bt.c),
@@ -195,6 +195,13 @@ device appears as `usb0` through the Bulk-Only Transport driver
 (`kernel/usbmsd.c`, interface class `08/06/50`), which mounts it at `/disk`
 when no other QFS1 volume was found; `lsblk` lists `usb0` and `blkread
 usb0 0` reads its superblock.
+
+With `-drive if=none,id=nvmedisk,format=raw,file=... -device
+nvme,id=nvme0,serial=QIMING0 -device nvme-ns,drive=nvmedisk,bus=nvme0` the
+same image comes up as `nvme0` through the polled NVMe driver
+(`kernel/nvme.c`), found by PCI class `01/08/02`; namespace 1 is registered
+as a 512-byte block device and QFS1 mounts it at `/disk`; `lsblk` lists
+`nvme0` and `blkread nvme0 0` reads its superblock.
 
 Documentation:
 

@@ -239,9 +239,12 @@ disk. Slice 5.9 adds a USB mass-storage driver (`kernel/usbmsd.c`: Bulk-Only
 Transport with SCSI commands over the UHCI bulk endpoints, block device
 `usb0`) and a fifth QEMU session with `-device usb-storage` over the QFS1
 disk. Slice 5.10 adds the Intel 82574L (`e1000e`) NIC alongside the e1000
-driver and a sixth QEMU session with `-device e1000e`. The suite passes
-223/222/221 checks at 2048M/1536M/1024M (initrd 38 files, 15 without
-userland, 6 tiny; minimal distro 32 files).
+driver and a sixth QEMU session with `-device e1000e`. Slice 6.0 adds an
+NVMe controller driver (`kernel/nvme.c`, block device `nvme0`, admin and
+I/O queues, NVM Read/Write/Flush) and a seventh QEMU session with `-device
+nvme -device nvme-ns`. The suite passes 229/228/227 checks at
+2048M/1536M/1024M (initrd 38 files, 15 without userland, 6 tiny; minimal
+distro 32 files).
 
 - Networking: e1000 driver, ARP/IPv4/ICMP/DHCP (**done, slice 5.0**);
   RTL8139 NIC driver and a third QEMU session (**done, slice 5.7**);
@@ -252,6 +255,9 @@ userland, 6 tiny; minimal distro 32 files).
   (`kernel/ahci.c`), `IDENTIFY`, `READ/WRITE DMA EXT`, `FLUSH CACHE
   EXT`, block devices `ahci0`..`ahci5`, QFS1 on a SATA disk and a fourth
   QEMU session (**done, slice 5.8**).
+- NVMe controller: `kernel/nvme.c`, admin queue + `Identify`, 8-entry I/O
+  queues, NVM Read/Write/Flush, block device `nvme0`, QFS1 on an NVMe disk
+  and a seventh QEMU session (**done, slice 6.0**).
 - TCP server sockets: `listen`/`accept`, the `tcpserv` echo server and a
   QEMU host port forward test (**done, slice 5.3**).
 - Host name resolution: `/etc/hosts`, UDP DNS A queries via the DHCP DNS

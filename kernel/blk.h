@@ -44,4 +44,7 @@ void ata_probe(void);
 /* Probe the AHCI controller and register attached SATA disks ("ahci0"..). */
 void ahci_probe(void);
 
+/* Probe the NVMe controller and register its first namespace ("nvme0"). */
+void nvme_probe(void);
+
 #endif /* QK_BLK_H */
