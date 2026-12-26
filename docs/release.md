@@ -126,7 +126,7 @@ release. The regular CI workflow still builds and tests `main` on every push.
 Release tooling, the tag-driven workflow and the docs on this page are
 implemented (M4 slice 3.3), loadable kernel modules (slice 3.4:
 `insmod`/`rmmod`/`lsmod` with an ELF64 loader and `/lib/modules/hello.ko`)
-are in tree, and M5 slices 5.0/5.1/5.2/5.3/5.4/5.5/5.6/5.7/5.8/5.9/5.10/6.0/6.1/6.2 add PCI/e1000/e1000e
+are in tree, and M5 slices 5.0/5.1/5.2/5.3/5.4/5.5/5.6/5.7/5.8/5.9/5.10/6.0/6.1/6.2/6.3 add PCI/e1000/e1000e
 and RTL8139/virtio-net IPv4 networking, an AHCI SATA block driver (`ahci0`), an NVMe
 block driver (`nvme0`), a USB
 mass-storage driver (`usb0`), the AF_INET
@@ -135,7 +135,8 @@ sockets), DNS/host-name resolution, `wget`, multi-user permissions
 (uid/gid, file modes, `chmod`/`chown`, setuid `su`), a USB UHCI host
 controller with hub/device enumeration and a HID boot keyboard (`lsusb`),
 a Bluetooth host stack (HCI, L2CAP, SDP, RFCOMM) over a virtual HCI
-controller with USB HCI transport hooks, and an LZ4-compressed embedded
-initrd (`QILZ`). A real signed
+controller with USB HCI transport hooks, an LZ4-compressed embedded
+initrd (`QILZ`), and ACPI power management (`acpi`, `poweroff` via the S5
+sleep type, and `reboot` via the ACPI reset register). A real signed
 `v0.1.0` release (tag,
 changelog section, optional GPG key) has not been published yet.

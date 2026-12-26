@@ -244,6 +244,13 @@ mac 52:54:00:12:34:56, link up`, `dhcp` must obtain the `10.0.2.15` lease,
 `net` must report `net: virtio-net at` with the lease, and `ping 10.0.2.2`
 must print `ping: reply from 10.0.2.2: seq 1 bytes=56` and `ping: 1 sent,
 1 received, 0% loss` (four new checks).
+A ninth QEMU session checks the ACPI boot log (`[ ok ] acpi: RSDP 0x`,
+`[ ok ] acpi: S5 SLP_TYP`, `PM1a_CNT 0x0604`), runs `acpi` (FADT/DSDT, S5,
+and either `acpi: reset register` or `acpi: no reset register`), then sends
+`poweroff`: the console must show `acpi: powering off` and QEMU must exit
+with status 0. A tenth session boots and sends `reboot`: `rebooting...`
+must appear and QEMU must exit with status 0 under `-no-reboot` (four new
+checks).
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -267,11 +274,11 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 233 checks (with the userland checkout; the kernel-only build
+reports 237 checks (with the userland checkout; the kernel-only build
 without it is not part of the automated matrix). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(232 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (231 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(236 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (235 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with

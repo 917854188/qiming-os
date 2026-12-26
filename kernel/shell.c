@@ -22,6 +22,7 @@
 #include "net.h"
 #include "usb.h"
 #include "bt.h"
+#include "acpi.h"
 
 #define LINE_MAX 128
 #define DYN_CMD_MAX 8
@@ -144,6 +145,8 @@ static void cmd_help(void)
     kprintf("  runfault   run a ring-3 program that faults; only that process dies\n");
     kprintf("  selftest   run kernel self-tests\n");
     kprintf("  fault      trigger a page fault (for testing exception reports)\n");
+    kprintf("  acpi       show ACPI tables and power management state\n");
+    kprintf("  poweroff   power off the machine via ACPI S5\n");
     kprintf("  reboot     reboot the machine\n");
     kprintf("  halt       stop the CPU\n");
     kprintf("  panic      trigger a kernel panic (for testing)\n");
@@ -596,11 +599,8 @@ static void cmd_runfault(void)
 
 static void cmd_reboot(void)
 {
-    kprintf("rebooting...\n");
-    /* Pulse the CPU reset line through the 8042 keyboard controller. */
-    outb(0x64, 0xFE);
-    for (;;)
-        hlt();
+    /* ACPI reset register when firmware provides one; 8042 fallback. */
+    acpi_reboot();
 }
 
 static void cmd_halt(void)
@@ -609,6 +609,17 @@ static void cmd_halt(void)
     cli();
     for (;;)
         hlt();
+}
+
+static void cmd_acpi(void)
+{
+    acpi_list();
+}
+
+static void cmd_poweroff(void)
+{
+    if (acpi_poweroff() != 0)
+        kprintf("poweroff: not supported by firmware\n");
 }
 
 /* ---- interpreter ------------------------------------------------------- */
@@ -710,6 +721,10 @@ static void shell_exec(char *cmdline)
         cmd_runfault();
     } else if (strcmp(cmd, "selftest") == 0) {
         selftest_run();
+    } else if (strcmp(cmd, "acpi") == 0) {
+        cmd_acpi();
+    } else if (strcmp(cmd, "poweroff") == 0) {
+        cmd_poweroff();
     } else if (strcmp(cmd, "reboot") == 0) {
         cmd_reboot();
     } else if (strcmp(cmd, "halt") == 0) {

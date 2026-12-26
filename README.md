@@ -42,7 +42,9 @@ kernel and its distributions follow.
   `/etc/passwd`, `id`, `su`), a USB UHCI host controller with device
   enumeration, hub support and a HID boot keyboard (`lsusb`), a Bluetooth
   host stack (HCI, L2CAP, SDP, RFCOMM) over a virtual controller with a USB
-  HCI transport hook (`bt`, `btsdp`, `btrfcomm`), and userland
+  HCI transport hook (`bt`, `btsdp`, `btrfcomm`), a minimal ACPI
+  power-management layer (RSDP/RSDT/FADT/DSDT discovery, `_S5_` sleep type,
+  `acpi`, `poweroff` and `reboot` via the ACPI reset register), and userland
   programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
@@ -62,7 +64,7 @@ kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO, AHCI, NVMe, USB mass storage),
             PCI networking (pci.c, net.c: e1000, e1000e, RTL8139 and virtio-net), DNS resolver (dns.c), socket layer (sock.c),
             USB UHCI host controller, HID keyboard and mass storage (usb.c, usbmsd.c), Bluetooth host
-            stack (bt.c),
+            stack (bt.c), ACPI power management (acpi.c),
             loadable kernel modules (module.c, modules/hello.c), SYSCALL
             entry, self-tests
 user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
@@ -116,7 +118,7 @@ to fork it.
 
 `tools/mkinitrd.py` packs the ramfs as a QIR1 archive and stores it as an
 LZ4 block behind a `QILZ` header (`kernel/vfs.c` unpacks it at boot), which
-keeps the default kernel image around 196 KiB despite the embedded 38-file
+keeps the default kernel image around 200 KiB despite the embedded 38-file
 initrd.
 
 `make defconfig` writes a default `.config`, `make menuconfig` toggles the
@@ -124,7 +126,7 @@ five `Kconfig` symbols (`USERLAND`, `DEMO_REPO`, `EMBEDDED_TESTS`, `DEV`,
 `QFS`), `make oldconfig` keeps answers and adds new symbols, and
 `make mrproper` removes `.config` plus the build directory. With no
 `.config` every symbol takes its default (the full build); turning all five
-off gives a tiny build with a 6-file initrd and a ~140 KB kernel that boots
+off gives a tiny build with a 6-file initrd and a ~145 KB kernel that boots
 to the kernel shell. See [docs/kconfig.md](docs/kconfig.md).
 
 The example loadable kernel module is packed as `/lib/modules/hello.ko`.
@@ -162,6 +164,15 @@ switches to uid/gid 1000 (`/bin/su` is setuid root, mode 04755). `fork` and
 `execve` inherit credentials and set-user-ID/set-group-ID program bits apply
 on `execve`; syscalls 42..47 are `getuid`, `getgid`, `setuid`, `setgid`,
 `chmod` and `chown`.
+
+Power management: `kernel/acpi.c` finds the ACPI tables at boot (RSDP in the
+EBDA or the `0xE0000`-`0xFFFFF` BIOS area, then the RSDT/XSDT, FADT and
+DSDT) and logs them (`[ ok ] acpi: RSDP ...`). `acpi` dumps the tables, PM1
+control ports, the DSDT `_S5_` sleep types and the FADT reset register;
+`poweroff` writes `SLP_TYP<<10 | SLP_EN` to PM1a_CNT (and PM1b_CNT when
+present) so QEMU shuts down cleanly, and `reboot` uses the ACPI reset
+register when firmware provides one, falling back to the 8042
+keyboard-controller reset pulse.
 
 USB: the Intel PIIX3 UHCI controller (the QEMU default at `00:01.2`,
 `8086:7020`) is driven by `kernel/usb.c`. `lsusb` lists the attached

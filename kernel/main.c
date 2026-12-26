@@ -26,6 +26,7 @@
 #include "net.h"
 #include "usb.h"
 #include "bt.h"
+#include "acpi.h"
 
 static void print_banner(void)
 {
@@ -119,6 +120,9 @@ void kernel_main(boot_info_t *bi)
 
     /* 6c. Bluetooth host stack (HCI, L2CAP, SDP, RFCOMM). */
     bt_init();
+
+    /* 6d. ACPI tables for power management (S5 power off, reset register). */
+    acpi_init();
 
     /* Start /sbin/init from the ramfs as the first user process.  Wait for
      * it to exit before creating the shell thread so the boot log order is

@@ -248,7 +248,10 @@ image from 508044 to 200844 bytes and leaving headroom inside the
 bootloader's 512 KiB bounce limit. Slice 6.2 adds a legacy virtio-pci
 virtio-net driver (`kernel/net.c`, queue 0 RX / queue 1 TX, 10-byte
 `virtio_net_hdr`, `VIRTIO_NET_F_MAC`) and an eighth QEMU session with
-`-device virtio-net-pci`. The suite passes 233/232/231 checks at
+`-device virtio-net-pci`. Slice 6.3 adds ACPI power management
+(`kernel/acpi.c`: RSDP/RSDT/FADT/DSDT discovery, DSDT `_S5_` sleep type,
+PM1a_CNT writes for `poweroff`, FADT reset register for `reboot`) and
+ninth/tenth QEMU sessions. The suite passes 237/236/235 checks at
 2048M/1536M/1024M (initrd 38 files, 15 without userland, 6 tiny; minimal
 distro 32 files).
 
@@ -279,7 +282,7 @@ distro 32 files).
   programs, `chmod`/`chown`/`setuid`/`setgid`/`getuid`/`getgid` (42..47),
   `/etc/passwd`, `id`, `chmod`, `chown`, `su` and `/bin/permtest` (**done,
   slice 5.4**).
-- SMP, ACPI, APIC/IOAPIC timers, dynamic linker,
+- SMP, APIC/IOAPIC timers, dynamic linker,
   POSIX threading (clone), signals expanded.
 - USB: UHCI host controller, device/hub enumeration, HID boot keyboard and
   the `lsusb` shell command (**done, slice 5.5**; remaining: more transfer
@@ -291,5 +294,10 @@ distro 32 files).
 - Bluetooth host stack: HCI, L2CAP, SDP client/server, RFCOMM, virtual HCI
   controller and USB HCI transport hooks (**done, slice 5.6**; remaining:
   GATT and real Bluetooth hardware validation).
+- ACPI power management: RSDP/RSDT/XSDT/FADT/DSDT discovery, DSDT `_S5_`
+  sleep type, `poweroff` via PM1a_CNT, `reboot` via the FADT reset register
+  (8042 fallback), `acpi`/`poweroff` commands and ninth/tenth QEMU sessions
+  (**done, slice 6.3**; remaining: suspend states, AML interpreter, CPU
+  frequency).
 - Portability: factor `arch/x86_64` cleanly, explore riscv64/arm64; LTS
   branch `v0.1-stable` backports.

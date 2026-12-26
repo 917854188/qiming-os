@@ -670,6 +670,24 @@ All notable user-visible changes are recorded here. The format follows
   (four new checks; the suite reports 233/232/231 checks at
   2048M/1536M/1024M, initrd unchanged at 38/15/6 files and minimal distro
   32 files).
+- ACPI power management and reboot through the ACPI reset register (M5
+  slice 6.3): new `kernel/acpi.c` and `kernel/acpi.h` discover the RSDP
+  (EBDA at the `0x40E` segment or the `0xE0000`-`0xFFFFF` BIOS area, checksum
+  verified), walk the RSDT or the 64-bit XSDT to locate the FADT, read the
+  DSDT and scan its AML for the `_S5_` package's two sleep types (integer
+  encodings Zero/One/Ones/Byte/Word/DWord/QWord), and expose the PM1a/PM1b
+  control ports and the FADT GAS reset register (I/O space). `acpi_init()`
+  runs after the Bluetooth stack and logs the table addresses, `S5 SLP_TYP
+  0x0/0x0`, `PM1a_CNT 0x0604` and the reset port (QEMU's PIIX4 FADT leaves
+  the reset register zero, so the 8042 pulse remains the fallback). New
+  shell commands: `acpi` dumps the tables, `poweroff` writes
+  `SLP_TYP<<10 | SLP_EN` to PM1a_CNT (and PM1b_CNT when present), and
+  `reboot` uses the ACPI reset register when firmware provides one before
+  falling back to the 8042 reset line. `scripts/test.py` adds a ninth QEMU
+  session for `acpi` and `poweroff` (QEMU exits 0) and a tenth for `reboot`
+  (QEMU exits 0 under `-no-reboot`) - four new checks; the suite reports
+  237/236/235 checks at 2048M/1536M/1024M (initrd unchanged at 38/15/6
+  files, minimal distro 32 files).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -759,9 +777,11 @@ All notable user-visible changes are recorded here. The format follows
   nvme -device nvme-ns` checks the controller/namespace boot lines, the QFS1
   mount on `nvme0`, `lsblk`, `blkread`, a persisted file and a write/read-back
   round trip; an eighth QEMU session with `-device virtio-net-pci` checks the
-  `virtio-net` boot line, DHCP, `net` status and `ping`; defaults to
-  `-m 2048M` (233 checks; `QEMU_MEM=1536M` gives 232, `QEMU_MEM=1024M` gives
-  231), and CI runs the 2048M and 1536M matrices.
+  `virtio-net` boot line, DHCP, `net` status and `ping`; a ninth QEMU session
+  checks the ACPI boot lines, the `acpi` command and `poweroff` (QEMU exits
+  0), and a tenth checks `reboot` (QEMU exits 0 under `-no-reboot`); defaults
+  to `-m 2048M` (237 checks; `QEMU_MEM=1536M` gives 236, `QEMU_MEM=1024M`
+  gives 235), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
   `/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`,

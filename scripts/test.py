@@ -1552,6 +1552,55 @@ def main():
         if not keep:
             s8.close()
 
+    # Ninth QEMU boot: ACPI discovery and the S5 power-off path (M5 slice 6.3).
+    s9 = Session()
+    try:
+        end9 = s9.wait_prompt(BOOT_TIMEOUT)
+        boot9 = s9.snapshot()[:end9].decode(errors="replace")
+        s9.cursor = end9 + len(PROMPT.encode())
+        check("acpi: RSDP, RSDT, FADT and DSDT discovered",
+              "[ ok ] acpi: RSDP 0x" in boot9
+              and "[ ok ] acpi: S5 SLP_TYP" in boot9
+              and "PM1a_CNT 0x0604" in boot9, boot9)
+        out = s9.command("acpi", timeout=10.0)
+        check("acpi: status lists tables, S5 sleep type and reset register",
+              "acpi: FADT 0x" in out and "acpi: DSDT 0x" in out
+              and "acpi: S5 SLP_TYP" in out
+              and ("acpi: reset register 0x" in out
+                   or "acpi: no reset register" in out), out)
+        start9 = s9.cursor
+        s9.send("poweroff")
+        deadline = time.time() + 10.0
+        while time.time() < deadline and s9.proc.poll() is None:
+            time.sleep(0.05)
+        exit9 = s9.proc.poll()
+        out9 = s9.snapshot()[start9:].decode(errors="replace")
+        check("acpi: poweroff writes PM1_CNT SLP_EN and QEMU shuts down",
+              "acpi: powering off" in out9 and exit9 == 0,
+              out9 + "\n(qemu exit %r)" % (exit9,))
+    finally:
+        if not keep:
+            s9.close()
+
+    # Tenth QEMU boot: reboot through the ACPI reset register (M5 slice 6.3).
+    s10 = Session()
+    try:
+        end10 = s10.wait_prompt(BOOT_TIMEOUT)
+        s10.cursor = end10 + len(PROMPT.encode())
+        start10 = s10.cursor
+        s10.send("reboot")
+        deadline = time.time() + 10.0
+        while time.time() < deadline and s10.proc.poll() is None:
+            time.sleep(0.05)
+        exit10 = s10.proc.poll()
+        out10 = s10.snapshot()[start10:].decode(errors="replace")
+        check("acpi: reboot resets the machine and QEMU exits",
+              "rebooting..." in out10 and exit10 == 0,
+              out10 + "\n(qemu exit %r)" % (exit10,))
+    finally:
+        if not keep:
+            s10.close()
+
     if not keep:
         try:
             os.unlink(data_disk)
