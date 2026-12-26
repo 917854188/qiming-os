@@ -24,7 +24,7 @@ With every symbol enabled and a userland checkout present, the initrd holds
 `/etc/passwd` and the example module `/lib/modules/hello.ko`) are always packed; the symbols gate
 the rest. With no `.config` the defaults are all `y`. `tools/mkinitrd.py`
 LZ4-compresses the archive (`QILZ`) and `kernel/vfs.c` unpacks it at boot,
-so the tiny initrd is a little over 4 KB and the tiny kernel is ~145 KB.
+so the tiny initrd is a little over 4 KB and the tiny kernel is ~150 KB.
 
 ## Files and formats
 
@@ -81,7 +81,7 @@ make
 
 Tiny build — everything off (6 initrd files: `/sbin/init`, `/bin/hello`,
 `/etc/hosts`, `/etc/motd`, `/etc/passwd`, `/lib/modules/hello.ko`; about a
-145 KB kernel; boots to the kernel shell):
+150 KB kernel; boots to the kernel shell):
 
 ```sh
 printf '1\n2\n3\n4\n5\ns\n' | make menuconfig

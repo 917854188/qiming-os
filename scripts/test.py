@@ -32,7 +32,8 @@ QEMU_MEM = os.environ.get("QEMU_MEM", "2048M")
 
 class Session:
     def __init__(self, mem=None, disk=None, hostfwd=None, nic=None,
-                 ahci_disk=None, usb_disk=None, nvme_disk=None):
+                 ahci_disk=None, usb_disk=None, nvme_disk=None,
+                 vblk_disk=None):
         cmd = [
             QEMU,
             "-drive", "format=raw,file=" + IMAGE,
@@ -59,6 +60,13 @@ class Session:
                 "-drive", "if=none,id=nvmedisk,format=raw,file=" + nvme_disk,
                 "-device", "nvme,id=nvme0,serial=QIMING0",
                 "-device", "nvme-ns,drive=nvmedisk,bus=nvme0",
+            ]
+        if vblk_disk:
+            # Virtio block disk behind a legacy virtio-blk-pci device
+            # (M5 slice 6.4).
+            cmd += [
+                "-drive", "if=none,id=vblkdisk,format=raw,file=" + vblk_disk,
+                "-device", "virtio-blk-pci,drive=vblkdisk",
             ]
         if hostfwd:
             # Forward a host TCP port to a guest listening socket (used by
@@ -1600,6 +1608,43 @@ def main():
     finally:
         if not keep:
             s10.close()
+
+    # Eleventh QEMU boot: the legacy virtio-blk-pci driver (M5 slice 6.4).
+    vblk_fd, vblk_disk = tempfile.mkstemp(prefix="qiming-vblk-", suffix=".img")
+    os.close(vblk_fd)
+    shutil.copyfile(data_disk, vblk_disk)
+    s11 = Session(vblk_disk=vblk_disk)
+    try:
+        end11 = s11.wait_prompt(BOOT_TIMEOUT)
+        boot11 = s11.snapshot()[:end11].decode(errors="replace")
+        s11.cursor = end11 + len(PROMPT.encode())
+        check("virtio-blk: controller probed and vblk0 registered",
+              "[ ok ] virtio-blk: controller 1af4:1001 at " in boot11
+              and "[ ok ] virtio-blk: vblk0 " in boot11
+              and "1024 sectors" in boot11, boot11)
+        check("virtio-blk: QFS1 filesystem mounted from vblk0 at /disk",
+              "[ ok ] qfs: mounted vblk0 at /disk" in boot11, boot11)
+        out = s11.command("lsblk", timeout=10.0)
+        check("virtio-blk: lsblk lists vblk0 and its 1024 sectors",
+              "vblk0" in out and "1024" in out, out)
+        out = s11.command("blkread vblk0 0", timeout=10.0)
+        check("virtio-blk: blkread reads the QFS1 superblock through vblk0",
+              "sector 0: 51 46 53 31" in out, out)
+        out = s11.command("run /bin/cat /disk/kept.txt", timeout=15.0)
+        check("virtio-blk: persistent QFS1 file readable from the virtio disk",
+              "moved" in out and "exited with status 0" in out, out)
+        out = s11.command(
+            'run /bin/sh -c "echo vblk-ok > /disk/vblk.txt; '
+            'cat /disk/vblk.txt"', timeout=15.0)
+        check("virtio-blk: QFS1 write and read back on the virtio disk",
+              "vblk-ok" in out and "exited with status 0" in out, out)
+    finally:
+        if not keep:
+            s11.close()
+            try:
+                os.unlink(vblk_disk)
+            except OSError:
+                pass
 
     if not keep:
         try:

@@ -251,7 +251,10 @@ virtio-net driver (`kernel/net.c`, queue 0 RX / queue 1 TX, 10-byte
 `-device virtio-net-pci`. Slice 6.3 adds ACPI power management
 (`kernel/acpi.c`: RSDP/RSDT/FADT/DSDT discovery, DSDT `_S5_` sleep type,
 PM1a_CNT writes for `poweroff`, FADT reset register for `reboot`) and
-ninth/tenth QEMU sessions. The suite passes 237/236/235 checks at
+ninth/tenth QEMU sessions. Slice 6.4 adds a legacy virtio-blk driver
+(`kernel/virtioblk.c`: queue 0, three-descriptor request chains for IN/OUT/
+FLUSH, block device `vblk0`) and an eleventh QEMU session with `-device
+virtio-blk-pci`. The suite passes 243/242/241 checks at
 2048M/1536M/1024M (initrd 38 files, 15 without userland, 6 tiny; minimal
 distro 32 files).
 
@@ -269,6 +272,10 @@ distro 32 files).
 - NVMe controller: `kernel/nvme.c`, admin queue + `Identify`, 8-entry I/O
   queues, NVM Read/Write/Flush, block device `nvme0`, QFS1 on an NVMe disk
   and a seventh QEMU session (**done, slice 6.0**).
+- Virtio-blk: legacy virtio-pci block driver (`kernel/virtioblk.c`, PCI
+  `1af4:1001`, queue 0, 16-byte request + 512-byte data + status descriptor
+  chain, READ/WRITE/FLUSH, block device `vblk0`), QFS1 on the virtio disk
+  and an eleventh QEMU session (**done, slice 6.4**).
 - Compressed embedded initrd: `tools/mkinitrd.py` LZ4-compresses the QIR1
   archive behind a `QILZ` header; `vfs_init()` unpacks it with
   `lz4_block_decode()` (default kernel 508044 -> 200844 bytes, initrd

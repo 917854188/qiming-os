@@ -47,4 +47,7 @@ void ahci_probe(void);
 /* Probe the NVMe controller and register its first namespace ("nvme0"). */
 void nvme_probe(void);
 
+/* Probe a legacy virtio-blk device and register it ("vblk0"). */
+void virtio_blk_probe(void);
+
 #endif /* QK_BLK_H */

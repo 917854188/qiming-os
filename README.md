@@ -18,7 +18,7 @@ kernel and its distributions follow.
   `getcwd`, `chdir`, `getdents64`), pipes and descriptor redirection
   (`pipe`, `dup2`, `-EPIPE`, pipe ends inherited across `fork`/`execve`, a
   pipe demo in `/sbin/init`), a block layer (ramdisk `ram0`, ATA PIO `ata0`
-  and `ata1`, SATA behind an AHCI controller as `ahci0`, NVMe as `nvme0`, and USB mass storage as `usb0`), a persistent **QFS1** filesystem on the second IDE disk
+  and `ata1`, SATA behind an AHCI controller as `ahci0`, NVMe as `nvme0`, virtio-blk as `vblk0`, and USB mass storage as `usb0`), a persistent **QFS1** filesystem on the second IDE disk
   (`build/data.img`, mounted at `/disk` — files survive a reboot) with the
   `mkdir`/`unlink` syscalls, signal delivery (`kill`, `SIGCHLD` on child
   exit; `gettimeofday`, `fchdir`, `waitpid`), signal handlers (`sigaction`
@@ -44,7 +44,8 @@ kernel and its distributions follow.
   host stack (HCI, L2CAP, SDP, RFCOMM) over a virtual controller with a USB
   HCI transport hook (`bt`, `btsdp`, `btrfcomm`), a minimal ACPI
   power-management layer (RSDP/RSDT/FADT/DSDT discovery, `_S5_` sleep type,
-  `acpi`, `poweroff` and `reboot` via the ACPI reset register), and userland
+  `acpi`, `poweroff` and `reboot` via the ACPI reset register), a legacy
+  virtio-blk-pci block driver (`vblk0`), and userland
   programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
@@ -61,7 +62,7 @@ kernel and its distributions follow.
 boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
-            ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO, AHCI, NVMe, USB mass storage),
+            ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO, AHCI, NVMe, virtio-blk, USB mass storage),
             PCI networking (pci.c, net.c: e1000, e1000e, RTL8139 and virtio-net), DNS resolver (dns.c), socket layer (sock.c),
             USB UHCI host controller, HID keyboard and mass storage (usb.c, usbmsd.c), Bluetooth host
             stack (bt.c), ACPI power management (acpi.c),
@@ -118,7 +119,7 @@ to fork it.
 
 `tools/mkinitrd.py` packs the ramfs as a QIR1 archive and stores it as an
 LZ4 block behind a `QILZ` header (`kernel/vfs.c` unpacks it at boot), which
-keeps the default kernel image around 200 KiB despite the embedded 38-file
+keeps the default kernel image around 205 KiB despite the embedded 38-file
 initrd.
 
 `make defconfig` writes a default `.config`, `make menuconfig` toggles the
@@ -126,7 +127,7 @@ five `Kconfig` symbols (`USERLAND`, `DEMO_REPO`, `EMBEDDED_TESTS`, `DEV`,
 `QFS`), `make oldconfig` keeps answers and adds new symbols, and
 `make mrproper` removes `.config` plus the build directory. With no
 `.config` every symbol takes its default (the full build); turning all five
-off gives a tiny build with a 6-file initrd and a ~145 KB kernel that boots
+off gives a tiny build with a 6-file initrd and a ~150 KB kernel that boots
 to the kernel shell. See [docs/kconfig.md](docs/kconfig.md).
 
 The example loadable kernel module is packed as `/lib/modules/hello.ko`.
@@ -219,6 +220,30 @@ same image comes up as `nvme0` through the polled NVMe driver
 (`kernel/nvme.c`), found by PCI class `01/08/02`; namespace 1 is registered
 as a 512-byte block device and QFS1 mounts it at `/disk`; `lsblk` lists
 `nvme0` and `blkread nvme0 0` reads its superblock.
+
+With `-drive if=none,id=vblkdisk,format=raw,file=... -device
+virtio-blk-pci,drive=vblkdisk` the same image comes up as `vblk0` through
+the legacy virtio-blk driver (`kernel/virtioblk.c`, PCI `1af4:1001`); QFS1
+mounts it at `/disk`, `lsblk` lists it and `blkread vblk0 0` reads its
+superblock.
+
+With `-drive if=none,id=vblkdisk,format=raw,file=... -device
+virtio-blk-pci,drive=vblkdisk` the same image comes up as `vblk0` through
+the legacy virtio-blk driver (`kernel/virtioblk.c`, PCI `1af4:1001`); QFS1
+mounts it at `/disk`, `lsblk` lists it and `blkread vblk0 0` reads its
+superblock.
+
+With `-drive if=none,id=vblkdisk,format=raw,file=... -device
+virtio-blk-pci,drive=vblkdisk` the same image comes up as `vblk0` through
+the legacy virtio-blk driver (`kernel/virtioblk.c`, PCI `1af4:1001`); QFS1
+mounts it at `/disk`, `lsblk` lists it and `blkread vblk0 0` reads its
+superblock.
+
+With `-drive if=none,id=vblkdisk,format=raw,file=... -device
+virtio-blk-pci,drive=vblkdisk` the same image comes up as `vblk0` through
+the legacy virtio-blk driver (`kernel/virtioblk.c`, PCI `1af4:1001`); QFS1
+mounts it at `/disk`, `lsblk` lists it and `blkread vblk0 0` reads its
+superblock.
 
 Documentation:
 

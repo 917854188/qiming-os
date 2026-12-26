@@ -60,7 +60,7 @@ A raw disk boot is unchanged (stage1 reads stage2 from LBA 1..40, clears the
 marker, and stage2 reads the kernel from LBA 64/65 via INT 13h).
 
 The kernel body is limited to `KERNEL_MAX_SECS` (1024 sectors, 512 KiB) by
-the `0x10000` bounce buffer; the default image is ~200 KiB because the
+the `0x10000` bounce buffer; the default image is ~205 KiB because the
 embedded initrd is LZ4-compressed (`QILZ`, unpacked by `vfs_init()`). A
 larger kernel would need chunked loading to high memory or a bigger bounce
 window.

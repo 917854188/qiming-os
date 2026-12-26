@@ -688,6 +688,25 @@ All notable user-visible changes are recorded here. The format follows
   (QEMU exits 0 under `-no-reboot`) - four new checks; the suite reports
   237/236/235 checks at 2048M/1536M/1024M (initrd unchanged at 38/15/6
   files, minimal distro 32 files).
+- Legacy virtio-blk block driver (M5 slice 6.4): new `kernel/virtioblk.c`
+  finds the legacy virtio-pci block device (`1af4:1001`), enables I/O and bus
+  mastering and drives queue 0 through the legacy I/O BAR (device features
+  0x00, guest features 0x04, queue PFN 0x08, queue size 0x0C, queue select
+  0x0E, notify 0x10, status 0x12 and the capacity from config 0x14). One
+  512-byte sector is moved per request through a three-descriptor chain
+  (16-byte `virtio_blk_req { type, reserved, sector }`, the data buffer and
+  a one-byte status field) for `VIRTIO_BLK_T_IN` (0), `VIRTIO_BLK_T_OUT` (1)
+  and `VIRTIO_BLK_T_FLUSH` (4); `vblk_request` polls the used ring, checks
+  the status byte and copies the data, and writes end with a flush. The disk
+  is registered as block device `vblk0` (512-byte sectors) so QFS1 mounts it
+  at `/disk` like the ATA, AHCI, USB and NVMe disks. `scripts/test.py` adds
+  an eleventh QEMU session with `-drive if=none,id=vblkdisk,format=raw,file=...
+  -device virtio-blk-pci,drive=vblkdisk` that checks the boot log (`[ ok ]
+  virtio-blk: controller 1af4:1001 at 00:04.0, capacity 1024 sectors`, `[ ok ]
+  virtio-blk: vblk0 (1024 sectors)`), the QFS1 mount on `vblk0`, `lsblk`,
+  `blkread`, a persistent file and a write/read-back round trip (six new
+  checks; the suite reports 243/242/241 checks at 2048M/1536M/1024M, initrd
+  unchanged at 38/15/6 files and minimal distro 32 files).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -779,9 +798,12 @@ All notable user-visible changes are recorded here. The format follows
   round trip; an eighth QEMU session with `-device virtio-net-pci` checks the
   `virtio-net` boot line, DHCP, `net` status and `ping`; a ninth QEMU session
   checks the ACPI boot lines, the `acpi` command and `poweroff` (QEMU exits
-  0), and a tenth checks `reboot` (QEMU exits 0 under `-no-reboot`); defaults
-  to `-m 2048M` (237 checks; `QEMU_MEM=1536M` gives 236, `QEMU_MEM=1024M`
-  gives 235), and CI runs the 2048M and 1536M matrices.
+  0), a tenth checks `reboot` (QEMU exits 0 under `-no-reboot`), and an
+  eleventh QEMU session with `-device virtio-blk-pci` checks the `vblk0`
+  boot lines, the QFS1 mount on `vblk0`, `lsblk`, `blkread`, a persisted file
+  and a write/read-back round trip; defaults to `-m 2048M` (243 checks;
+  `QEMU_MEM=1536M` gives 242, `QEMU_MEM=1024M` gives 241), and CI runs the
+  2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
   `/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`,

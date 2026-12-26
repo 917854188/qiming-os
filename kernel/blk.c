@@ -92,6 +92,7 @@ void blk_init(void)
     ata_probe();
     ahci_probe();
     nvme_probe();
+    virtio_blk_probe();
 
     kprintf("[ ok ] block: %d devices:", ndevs);
     for (int i = 0; i < ndevs; i++)
