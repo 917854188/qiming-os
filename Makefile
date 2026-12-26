@@ -75,7 +75,7 @@ KERNEL_ASM := kernel/entry.asm kernel/interrupts.asm kernel/sysentry.asm kernel/
 KERNEL_OBJS := $(patsubst kernel/%.c,$(BUILD)/obj/%.o,$(KERNEL_C)) \
                $(patsubst kernel/%.asm,$(BUILD)/obj/%.o,$(KERNEL_ASM))
 
-.PHONY: all kernel boot image img iso run test clean defconfig oldconfig menuconfig mrproper
+.PHONY: all kernel boot image img iso release run test clean defconfig oldconfig menuconfig mrproper
 
 all: image
 
@@ -84,6 +84,10 @@ boot: $(BUILD)/stage1.bin $(BUILD)/stage2.bin
 image: $(BUILD)/qiming.img $(BUILD)/data.img
 img: image
 iso: $(BUILD)/qiming.iso
+
+# Release set (source tarballs, images, checksums, optional gpg signature).
+release:
+	bash tools/mkrelease.sh --out "$(BUILD)/release"
 
 run: image
 	qemu-system-x86_64 -drive format=raw,file=$(BUILD)/qiming.img -m 256M \

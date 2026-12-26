@@ -335,6 +335,20 @@ All notable user-visible changes are recorded here. The format follows
   embeds its own files. CI gains a distro recipe step; the README and
   `distro/minimal/README.md` document the recipe and how to fork it
   (161/160/159 main-suite checks unchanged).
+- Release engineering (M4 slice 3.3): new `tools/mkrelease.sh` (and `make
+  release`) builds a complete release set in one command: an out-of-tree
+  default-config kernel build plus userland, versioned
+  `qiming-os-<ver>.iso`/`.img`/`-data.img`/`-initrd.img`/`-kernel.bin`,
+  reproducible source tarballs for both repositories (`git archive`, or a
+  zero-timestamp sorted tar outside git), `qiming-userland-<ver>-bin.tar.gz`,
+  release notes extracted from `CHANGELOG.md`, an ISO boot smoke test,
+  `SHA256SUMS` and an optional gpg signature `SHA256SUMS.asc` when `SIGN_KEY`
+  is set (`--no-build`/`--no-smoke` reuse the previous build). New
+  `.github/workflows/release.yml` runs on `v*` tags: builds the release set,
+  verifies the checksums and publishes a GitHub Release with `gh`. New
+  `docs/release.md` documents the tooling, artifacts, verification, signing
+  and release steps. The first tag (`v0.1.0`) is still pending; the tag
+  workflow is untested until then.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -487,4 +501,6 @@ All notable user-visible changes are recorded here. The format follows
 ### Notes
 
 - No release yet. First release tag will be `v0.1.0` once the gates in
-  `docs/open-source-model.md` are met.
+  `docs/open-source-model.md` are met; the release tooling (`make release`,
+  `tools/mkrelease.sh`, `docs/release.md`) and the `v*` tag release workflow
+  are in place (M4 slice 3.3).

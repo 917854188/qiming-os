@@ -134,7 +134,13 @@ distro build (own Kconfig-style `config`, overlay `/etc/motd` +
 `/etc/os-release`, a `welcome` package built with `tools/mkpkg.py` into
 `/repo`, ISO output, `manifest.txt`, `SHA256SUMS` and a QEMU smoke test;
 the distro initrd has 23 files and the recipe is documented in
-`distro/minimal/README.md`).
+`distro/minimal/README.md`). `make release` runs `tools/mkrelease.sh`: it
+builds the default configuration out-of-tree, copies versioned images, writes
+reproducible source tarballs (`git archive` or a zero-timestamp tar), the
+userland binary tarball and release notes, smoke-boots the ISO, and emits
+`SHA256SUMS` (plus `SHA256SUMS.asc` when `SIGN_KEY` is set); the `v*` tag
+`.github/workflows/release.yml` publishes the set as a GitHub Release (see
+`docs/release.md`).
 `scripts/test.py` boots the images headless in QEMU and drives the serial
 shell; it copies `build/data.img` to a temporary file and attaches it as the
 second disk, then reboots a second session on the same copy to verify

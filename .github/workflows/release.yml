@@ -1,0 +1,52 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check out qiming-userland (user-space programs)
+        uses: actions/checkout@v4
+        with:
+          repository: 917854188/qiming-userland
+          path: qiming-userland
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential nasm binutils qemu-system-x86 python3 gnupg
+
+      - name: Build release artifacts
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          QIMING_USERLAND="$PWD/qiming-userland" \
+            bash tools/mkrelease.sh --version "$VERSION" --out dist
+          cat dist/release-notes-*.md
+          cat dist/SHA256SUMS
+
+      - name: Verify checksums
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/qiming-os-* dist/qiming-userland-* \
+            dist/SHA256SUMS* dist/release-notes-*.md \
+            --title "QimingOS $GITHUB_REF_NAME" \
+            --notes-file "$(ls dist/release-notes-*.md | head -1)"

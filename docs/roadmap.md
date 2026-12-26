@@ -187,7 +187,12 @@ and the kernel shell being replaced by `/bin/sh` running as pid 1 in ring
   `tools/mkinitrd.py` overlay merging, `-DINITRD_PATH`/`-DFAULT_PATH` in
   `kernel/userprog.asm`).
 - Release engineering: `CHANGELOG.md`, signed `SHA256SUMS`, reproducible
-  source tarball, CI release workflow, docs snapshot.
+  source tarball, CI release workflow, docs snapshot (**done, slice 3.3**:
+  `tools/mkrelease.sh` / `make release` builds the versioned images, both
+  source tarballs, the userland binary tarball, release notes, `SHA256SUMS`
+  and an optional gpg `SHA256SUMS.asc` (`SIGN_KEY`); `.github/workflows/
+  release.yml` runs on `v*` tags, verifies checksums and publishes a GitHub
+  Release; `docs/release.md` documents it. The first tag is still pending).
 - Tag **v0.1.0** and publish; ABI v1 + boot protocol v1 declared stable.
 - Exit criteria: a fresh Debian/Ubuntu box can `git clone` + `make iso` and
   boot the result in QEMU; a third-party `distro/minimal` fork recipe works.

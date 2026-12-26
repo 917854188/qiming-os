@@ -243,8 +243,12 @@ the ramfs mount and prompt), the minimal distro recipe
 `manifest.txt`/`SHA256SUMS`, boots `qiming-minimal.iso` and checks its
 23-file ramfs and prompt) and `scripts/test.py` (at 2 GiB and 1.5 GiB guest
 RAM) on every push to `main` and every pull request, and uploads the built
-image as an artifact. See `docs/kconfig.md` for the
-configuration symbols.
+image as an artifact. Pushing a `v*` tag runs `.github/workflows/release.yml`
+instead of the normal CI: it builds a release set with `tools/mkrelease.sh`
+(images, tarballs, notes, `SHA256SUMS`), verifies the checksums and creates a
+GitHub Release; locally the same script can be exercised with
+`bash tools/mkrelease.sh --version 0.1.0-test --out build/release`.
+See `docs/kconfig.md` for the configuration symbols.
 Other hosts (Gitee, GitLab, self-hosted) can reuse the same two commands after
 cloning `qiming-userland` beside the kernel tree.
 

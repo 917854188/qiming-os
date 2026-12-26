@@ -59,7 +59,9 @@ include/uapi/qiming/  public user/kernel ABI headers
 tools/      mkimage.py (disk image builder), mkiso.py (El Torito CD image
             builder), mkinitrd.py (ramfs builder), mkfs.py (QFS1 data disk
             image), mkpkg.py (`.qpk` package and repository builder, used for
-            the `/repo` demo), setup-server.sh (dev box setup)
+            the `/repo` demo), mkrelease.sh (release set: images, tarballs,
+            notes, SHA256SUMS, optional gpg signature), setup-server.sh
+            (dev box setup)
 scripts/    test.py (headless QEMU test suite), screenshot.sh (headless VGA
             capture), ppm2png.py (screenshot convert)
 docs/       architecture, boot protocol, syscall ABI, release and distro model
@@ -77,6 +79,7 @@ make            # build build/qiming.img and build/data.img (QFS1 data disk)
 make iso        # build build/qiming.iso, an El Torito CD wrapping qiming.img
 make run        # boot it in QEMU with both disks (serial output on the terminal)
 make test       # run the headless QEMU self-test suite
+make release    # build a release set (images, tarballs, checksums) in build/release
 ```
 
 The ISO boots with `qemu-system-x86_64 -cdrom build/qiming.iso -boot d`;
@@ -114,6 +117,7 @@ Documentation:
 - [docs/open-source-model.md](docs/open-source-model.md) — releases, distributions,
   governance and how to fork
 - [docs/package-format.md](docs/package-format.md) — `.qpk` package format and `qpm` prototype
+- [docs/release.md](docs/release.md) — release tooling, artifacts, signing and workflow
 - [docs/roadmap.md](docs/roadmap.md) — milestones M0–M5 and release criteria
 - [docs/testing.md](docs/testing.md) — QEMU test suite and boot debugging
 - [CHANGELOG.md](CHANGELOG.md) — user-visible changes

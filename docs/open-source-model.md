@@ -38,7 +38,9 @@ free to change between releases.
   any release; user-visible ABIs still follow the contract rules.
 - `vX.Y.Z` tags on `main`; `CHANGELOG.md` lists user-visible changes.
 - Release artifacts: source tarball, prebuilt raw image / ISO, `SHA256SUMS`
-  (signed by the release manager), docs snapshot.
+  (signed by the release manager), docs snapshot. `tools/mkrelease.sh` /
+  `make release` builds the set and can sign `SHA256SUMS` with
+  `SIGN_KEY`; `docs/release.md` describes the artifacts and verification.
 - LTS: every third minor release can be branched `linux-style` as
   `vX.Y-stable` with fixes backported for 12 months.
 - Criteria for v0.1.0 (first public release): QEMU self-test green, user mode
@@ -89,6 +91,7 @@ reimplement it.
 
 - **M2** userland + syscall ABI v1, `/sbin/init`, shell.
 - **M3** VFS + ramfs/QFS, block driver, `qpm` package manager prototype.
-- **M4** `make iso`, Kconfig, loadable modules, `qiming-distro-minimal`
-  example, CI on pull requests, first tag **v0.1.0**.
+- **M4** `make iso`, Kconfig, release tooling (`make release`,
+  tag-driven workflow), `qiming-distro-minimal` example, loadable modules,
+  first tag **v0.1.0**.
 - Later: networking, SMP, portability, LTS branches.
