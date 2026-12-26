@@ -5,8 +5,8 @@
 #include "types.h"
 
 /*
- * Minimal IPv4 networking: PCI enumeration, an e1000 (82540EM) driver with
- * polled RX/TX rings, ARP, ICMP echo, a DHCP client and the packet hooks
+ * Minimal IPv4 networking: PCI enumeration, an e1000 (82540EM) or RTL8139
+ * driver with polled RX/TX rings, ARP, ICMP echo, a DHCP client and the packet hooks
  * used by the socket layer (kernel/sock.c).
  */
 void net_init(void);

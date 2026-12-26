@@ -93,7 +93,7 @@ reimplement it.
 - **M3** VFS + ramfs/QFS, block driver, `qpm` package manager prototype.
 - **M4** `make iso`, Kconfig, release tooling (`make release`,
   tag-driven workflow), `qiming-distro-minimal` example, loadable modules,
-  PCI/e1000 networking, an AF_INET socket layer (UDP, TCP client and server),
+  PCI networking (e1000 and RTL8139), an AF_INET socket layer (UDP, TCP client and server),
   DNS resolution, `wget`, multi-user permissions (uid/gid, file modes,
   setuid `su`), a USB UHCI host controller with HID keyboard and a Bluetooth
   host stack (HCI, L2CAP, SDP, RFCOMM) with a virtual HCI controller

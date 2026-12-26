@@ -88,6 +88,9 @@ static u8 g_bus, g_dev, g_fn;
 static u8 g_mac[6];
 static int g_nic_up;
 static int g_link_up;
+enum { NIC_NONE = 0, NIC_E1000 = 1, NIC_RTL8139 = 2 };
+static int g_nic_kind;
+static const char *g_nic_name = "none";
 
 static struct rx_desc *g_rx_desc;
 static struct tx_desc *g_tx_desc;
@@ -205,7 +208,7 @@ static int eeprom_read(u8 addr, u16 *out)
     return -1;
 }
 
-static int nic_rx_frame(u8 *buf, u16 *out_len)
+static int e1000_rx_frame(u8 *buf, u16 *out_len)
 {
     if (!g_nic_up)
         return 0;
@@ -225,7 +228,7 @@ static int nic_rx_frame(u8 *buf, u16 *out_len)
     return 1;
 }
 
-static int nic_tx_frame(const u8 *frame, u16 len)
+static int e1000_tx_frame(const u8 *frame, u16 len)
 {
     static u8 tx_used[TX_DESC_COUNT];
     if (!g_nic_up || len < 14 || len > 1514)
@@ -267,14 +270,111 @@ static int nic_tx_frame(const u8 *frame, u16 len)
     return 0;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* RTL8139 driver (PCI 10ec:8139, I/O port BAR0)                       */
+/* ------------------------------------------------------------------ */
+
+#define RTL_RX_RING 8192u
+
+static u16 g_rtl_io;
+static u8 *g_rtl_rx_buf;
+static u64 g_rtl_rx_phys;
+static u32 g_rtl_rx_offset;
+static u8 *g_rtl_tx_buf[4];
+static u64 g_rtl_tx_phys[4];
+static u8 g_rtl_tx_used[4];
+static u32 g_rtl_tx_next;
+
+static int rtl_rx_frame(u8 *buf, u16 *out_len)
+{
+    if (!g_nic_up || g_nic_kind != NIC_RTL8139)
+        return 0;
+    for (int guard = 0; guard < 8; guard++) {
+        u32 off = g_rtl_rx_offset;
+        const u8 *h = g_rtl_rx_buf + off;
+        u16 status = (u16)(h[0] | ((u16)h[1] << 8));
+        u16 len = (u16)(h[2] | ((u16)h[3] << 8));
+        if (!(status & 0x0001) || len < 4)
+            return 0; /* no complete packet at the read pointer */
+        u32 next = (off + 4u + (u32)len + 3u) & ~3u;
+        if (next >= RTL_RX_RING)
+            next -= RTL_RX_RING;
+        u16 flen = (u16)(len - 4);
+        if (flen > NET_FRAME_MAX)
+            flen = NET_FRAME_MAX;
+        memcpy(buf, h + 4, flen);
+        g_rtl_rx_offset = next;
+        outw((u16)(g_rtl_io + 0x38), (u16)(next - 16u));
+        g_rx_packets++;
+        *out_len = flen;
+        return 1;
+    }
+    return 0;
+}
+
+static int rtl_tx_frame(const u8 *frame, u16 len)
+{
+    if (!g_nic_up || g_nic_kind != NIC_RTL8139 || len < 14 || len > 1514)
+        return -1;
+    u32 slot = g_rtl_tx_next;
+    u16 st_port = (u16)(g_rtl_io + 0x10 + slot * 4);
+    if (g_rtl_tx_used[slot]) {
+        int ready = 0;
+        for (int i = 0; i < 1000000; i++) {
+            if (inl(st_port) & 0x2000u) {
+                ready = 1;
+                break;
+            }
+            __asm__ volatile("pause");
+        }
+        if (!ready)
+            return -1;
+    }
+    u16 total = len < 60 ? 60 : len;
+    memcpy(g_rtl_tx_buf[slot], frame, len);
+    if (total > len)
+        memset(g_rtl_tx_buf[slot] + len, 0, (u32)(total - len));
+    outl((u16)(g_rtl_io + 0x20 + slot * 4), (u32)g_rtl_tx_phys[slot]);
+    __asm__ volatile("" ::: "memory");
+    /* Clearing the OWN bit hands the descriptor to the NIC. */
+    outl(st_port, (u32)total);
+    int sent = 0;
+    for (int i = 0; i < 1000000; i++) {
+        if (inl(st_port) & 0x2000u) {
+            sent = 1;
+            break;
+        }
+        __asm__ volatile("pause");
+    }
+    if (!sent)
+        return -1;
+    g_rtl_tx_used[slot] = 1;
+    g_rtl_tx_next = (slot + 1) & 3u;
+    g_tx_packets++;
+    return 0;
+}
+
+static int nic_rx_frame(u8 *buf, u16 *out_len)
+{
+    if (g_nic_kind == NIC_RTL8139)
+        return rtl_rx_frame(buf, out_len);
+    return e1000_rx_frame(buf, out_len);
+}
+
+static int nic_tx_frame(const u8 *frame, u16 len)
+{
+    if (g_nic_kind == NIC_RTL8139)
+        return rtl_tx_frame(frame, len);
+    return e1000_tx_frame(frame, len);
+}
+
 static void network_pump(void);
 
-void net_init(void)
+static int e1000_init(void)
 {
-    if (pci_find(0x8086, 0x100E, &g_bus, &g_dev, &g_fn) != 0) {
-        kprintf("[ ok ] net: no e1000 NIC found (networking disabled)\n");
-        return;
-    }
+    if (pci_find(0x8086, 0x100E, &g_bus, &g_dev, &g_fn) != 0)
+        return -1;
 
     u16 cmd = pci_read16(g_bus, g_dev, g_fn, 0x04);
     cmd |= (1u << 1) | (1u << 2); /* memory space + bus master */
@@ -286,7 +386,7 @@ void net_init(void)
         if (!paging_map(paging_kernel_pml4(), PCI_MMIO_BASE + i * PAGE_SIZE,
                         (u64)bar0 + i * PAGE_SIZE, PTE_RW | PTE_PCD | PTE_PWT)) {
             kprintf("[warn] net: cannot map e1000 MMIO BAR 0x%08x\n", bar0);
-            return;
+            return -1;
         }
     }
     g_mmio = (volatile u32 *)PCI_MMIO_BASE;
@@ -342,7 +442,7 @@ void net_init(void)
         g_rx_buf_phys[i] = pmm_alloc_frame();
         if (!g_rx_buf_phys[i]) {
             kprintf("[warn] net: out of frames for the receive ring\n");
-            return;
+            return -1;
         }
         g_rx_desc[i].addr = g_rx_buf_phys[i];
         g_rx_desc[i].status = 0;
@@ -356,7 +456,7 @@ void net_init(void)
     g_tx_buf_phys = pmm_alloc_frame();
     if (!g_tx_buf_phys) {
         kprintf("[warn] net: out of frames for the transmit ring\n");
-        return;
+        return -1;
     }
     g_tx_tail = 0;
 
@@ -387,10 +487,99 @@ void net_init(void)
                                E1000_RCTL_SECRC | E1000_RCTL_BSIZE_2048);
     (void)mmio_read(E1000_STATUS);
 
+    g_nic_kind = NIC_E1000;
+    g_nic_name = "e1000";
     g_nic_up = 1;
-    kprintf("[ ok ] net: e1000 at %02x:%02x.%u, mac %02x:%02x:%02x:%02x:%02x:%02x, link %s\n",
-            g_bus, g_dev, g_fn, g_mac[0], g_mac[1], g_mac[2], g_mac[3],
+    kprintf("[ ok ] net: %s at %02x:%02x.%u, mac %02x:%02x:%02x:%02x:%02x:%02x, link %s\n",
+            g_nic_name, g_bus, g_dev, g_fn, g_mac[0], g_mac[1], g_mac[2], g_mac[3],
             g_mac[4], g_mac[5], g_link_up ? "up" : "down");
+    return 0;
+}
+
+static int rtl8139_init(void)
+{
+    u8 bus = 0, dev = 0, fn = 0;
+    if (pci_find(0x10EC, 0x8139, &bus, &dev, &fn) != 0)
+        return -1;
+    u16 cmd = pci_read16(bus, dev, fn, 0x04);
+    cmd |= (1u << 0) | (1u << 2); /* I/O space + bus master */
+    pci_write16(bus, dev, fn, 0x04, cmd);
+    u32 bar0 = pci_read32(bus, dev, fn, 0x10);
+    if (!(bar0 & 1u)) {
+        kprintf("[warn] net: rtl8139 BAR0 is not an I/O BAR (0x%08x)\n", bar0);
+        return -1;
+    }
+    u16 io = (u16)(bar0 & ~0x3u);
+
+    outb((u16)(io + 0x52), 0x00); /* Config1: power on */
+    outb((u16)(io + 0x37), 0x10); /* Cmd: reset */
+    int reset_done = 0;
+    for (int i = 0; i < 100000; i++) {
+        if (!(inb((u16)(io + 0x37)) & 0x10)) {
+            reset_done = 1;
+            break;
+        }
+        io_wait();
+    }
+    if (!reset_done) {
+        kprintf("[warn] net: rtl8139 reset timed out\n");
+        return -1;
+    }
+    for (int i = 0; i < 6; i++)
+        g_mac[i] = inb((u16)(io + i));
+    for (int i = 0; i < 8; i++)
+        outb((u16)(io + 0x08 + i), 0xFF); /* MAR: accept multicast */
+
+    u64 rx_phys = pmm_alloc_frames(3);
+    if (!rx_phys) {
+        kprintf("[warn] net: out of frames for the rtl8139 receive ring\n");
+        return -1;
+    }
+    g_rtl_rx_phys = rx_phys;
+    g_rtl_rx_buf = (u8 *)phys_to_virt(rx_phys);
+    memset(g_rtl_rx_buf, 0, 3 * PAGE_SIZE);
+    for (int i = 0; i < 4; i++) {
+        g_rtl_tx_phys[i] = pmm_alloc_frame();
+        if (!g_rtl_tx_phys[i]) {
+            kprintf("[warn] net: out of frames for rtl8139 transmit buffers\n");
+            return -1;
+        }
+        g_rtl_tx_buf[i] = (u8 *)phys_to_virt(g_rtl_tx_phys[i]);
+        g_rtl_tx_used[i] = 0;
+    }
+    g_rtl_rx_offset = 0;
+    g_rtl_tx_next = 0;
+
+    outl((u16)(io + 0x30), (u32)g_rtl_rx_phys); /* RBSTART */
+    outw((u16)(io + 0x3C), 0x0000);             /* IMR: polled */
+    outw((u16)(io + 0x3E), 0xFFFF);             /* ISR: clear */
+    outl((u16)(io + 0x44), 0x0000000Fu);        /* RCR: 8K, accept all, wrap */
+    outl((u16)(io + 0x40), 0x03000700u);        /* TCR */
+    outw((u16)(io + 0x38), 0xFFF0);             /* CAPR */
+    outb((u16)(io + 0x37), 0x0C);               /* Cmd: RX_EN | TX_EN */
+    outw((u16)(io + 0x3E), 0xFFFF);
+
+    g_rtl_io = io;
+    g_bus = bus;
+    g_dev = dev;
+    g_fn = fn;
+    g_nic_kind = NIC_RTL8139;
+    g_nic_name = "rtl8139";
+    g_link_up = 1;
+    g_nic_up = 1;
+    kprintf("[ ok ] net: %s at %02x:%02x.%u, mac %02x:%02x:%02x:%02x:%02x:%02x, link %s\n",
+            g_nic_name, g_bus, g_dev, g_fn, g_mac[0], g_mac[1], g_mac[2], g_mac[3],
+            g_mac[4], g_mac[5], g_link_up ? "up" : "down");
+    return 0;
+}
+
+void net_init(void)
+{
+    if (e1000_init() == 0)
+        return;
+    if (rtl8139_init() == 0)
+        return;
+    kprintf("[ ok ] net: no supported NIC found (networking disabled)\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -962,8 +1151,8 @@ void net_status(void)
         kprintf("net: no network device\n");
         return;
     }
-    kprintf("net: e1000 at %02x:%02x.%u, mac %02x:%02x:%02x:%02x:%02x:%02x, link %s\n",
-            g_bus, g_dev, g_fn, g_mac[0], g_mac[1], g_mac[2], g_mac[3],
+    kprintf("net: %s at %02x:%02x.%u, mac %02x:%02x:%02x:%02x:%02x:%02x, link %s\n",
+            g_nic_name, g_bus, g_dev, g_fn, g_mac[0], g_mac[1], g_mac[2], g_mac[3],
             g_mac[4], g_mac[5], g_link_up ? "up" : "down");
     if (g_ip == 0) {
         kprintf("net: ip not configured (run dhcp)\n");

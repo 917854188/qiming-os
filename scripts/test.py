@@ -31,7 +31,7 @@ QEMU_MEM = os.environ.get("QEMU_MEM", "2048M")
 
 
 class Session:
-    def __init__(self, mem=None, disk=None, hostfwd=None):
+    def __init__(self, mem=None, disk=None, hostfwd=None, nic=None):
         cmd = [
             QEMU,
             "-drive", "format=raw,file=" + IMAGE,
@@ -47,6 +47,12 @@ class Session:
                 "-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:%d-:%d"
                 % (host_port, guest_port),
                 "-device", "e1000,netdev=net0,mac=52:54:00:12:34:56",
+            ]
+        if nic == "rtl8139":
+            # RTL8139 NIC instead of QEMU's default e1000 (M5 slice 5.7).
+            cmd += [
+                "-netdev", "user,id=net0",
+                "-device", "rtl8139,netdev=net0,mac=52:54:00:12:34:56",
             ]
         cmd += [
             # USB UHCI controller with a HID keyboard and mouse (M5 slice 5.5).
@@ -1316,6 +1322,32 @@ def main():
     finally:
         if not keep:
             s2.close()
+
+    # Third QEMU boot: the RTL8139 NIC driver (M5 slice 5.7).
+    s3 = Session(disk=data_disk, nic="rtl8139")
+    try:
+        end3 = s3.wait_prompt(BOOT_TIMEOUT)
+        boot3 = s3.snapshot()[:end3].decode(errors="replace")
+        s3.cursor = end3 + len(PROMPT.encode())
+        check("rtl8139: NIC initialised with its MAC address",
+              "[ ok ] net: rtl8139 at " in boot3
+              and "mac 52:54:00:12:34:56, link up" in boot3, boot3)
+        out = s3.command("dhcp", timeout=20.0)
+        check("rtl8139: DHCP obtains an IPv4 lease from QEMU slirp",
+              "net: dhcp: ip 10.0.2.15 netmask 255.255.255.0 gateway 10.0.2.2 "
+              "dns 10.0.2.3" in out, out)
+        out = s3.command("net", timeout=10.0)
+        check("rtl8139: status shows the NIC and IPv4 configuration",
+              "net: rtl8139 at " in out and "mac 52:54:00:12:34:56" in out
+              and "net: ip 10.0.2.15 netmask 255.255.255.0 gateway 10.0.2.2 "
+              "dns 10.0.2.3" in out, out)
+        out = s3.command("ping 10.0.2.2", timeout=20.0)
+        check("rtl8139: ICMP echo through the RTL8139 NIC",
+              "ping: reply from 10.0.2.2: seq 1 bytes=56" in out
+              and "ping: 1 sent, 1 received, 0% loss" in out, out)
+    finally:
+        if not keep:
+            s3.close()
 
     if not keep:
         try:

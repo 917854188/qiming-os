@@ -126,8 +126,8 @@ release. The regular CI workflow still builds and tests `main` on every push.
 Release tooling, the tag-driven workflow and the docs on this page are
 implemented (M4 slice 3.3), loadable kernel modules (slice 3.4:
 `insmod`/`rmmod`/`lsmod` with an ELF64 loader and `/lib/modules/hello.ko`)
-are in tree, and M5 slices 5.0/5.1/5.2/5.3/5.4/5.5/5.6 add PCI/e1000 IPv4
-networking, the AF_INET socket layer (UDP, TCP client and TCP server
+are in tree, and M5 slices 5.0/5.1/5.2/5.3/5.4/5.5/5.6/5.7 add PCI/e1000 and
+RTL8139 IPv4 networking, the AF_INET socket layer (UDP, TCP client and TCP server
 sockets), DNS/host-name resolution, `wget`, multi-user permissions
 (uid/gid, file modes, `chmod`/`chown`, setuid `su`), a USB UHCI host
 controller with hub/device enumeration and a HID boot keyboard (`lsusb`),

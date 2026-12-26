@@ -538,6 +538,27 @@ All notable user-visible changes are recorded here. The format follows
   (four new checks); the suite reports 203/202/201 checks at
   2048M/1536M/1024M (the initrd is unchanged: 38 files, 15 without
   userland, 6 tiny; minimal distro 32 files).
+- RTL8139 NIC driver and a third QEMU session (M5 slice 5.7): `kernel/net.c`
+  now supports the Realtek RTL8139 (`10ec:8139`) alongside the Intel e1000.
+  The NIC backend is selected at boot by `net_init()`, which tries
+  `e1000_init()` and then `rtl8139_init()`; `nic_rx_frame()`/`nic_tx_frame()`
+  dispatch to `e1000_*` or `rtl_*` through `g_nic_kind`, and `net_status()`
+  prints the active driver name. The RTL8139 driver is polled: it finds the
+  device on PCI, enables I/O decoding and bus mastering, reads its I/O BAR
+  (BAR0), takes the MAC address from the station-address registers, allocates
+  an 8 KiB RX ring (three physical frames) and four 2 KiB TX buffers,
+  programs RBSTART/CAPR/IMR/ISR/RCR/TCR and enables RX/TX; RX reads packet
+  headers from the ring (4-byte status/length header, 4-byte CRC, 4-byte
+  alignment) and advances CAPR (which is 16 bytes behind the read pointer),
+  while TX hands a descriptor to the NIC by clearing its OWN bit (bit 13) in
+  TxStatus and waits for OWN to come back, matching the RTL8139 register
+  semantics rather than the e1000 DD bit. `net.h` documents both NICs.
+  `scripts/test.py` runs a third QEMU session with `-netdev
+  user,id=net0 -device rtl8139,netdev=net0,mac=52:54:00:12:34:56` and checks
+  the boot line `[ ok ] net: rtl8139 at 00:03.0, mac 52:54:00:12:34:56, link
+  up`, the DHCP lease, `net` status and `ping 10.0.2.2` (four new checks);
+  the suite reports 207/206/205 checks at 2048M/1536M/1024M (the initrd is
+  unchanged: 38 files, 15 without userland, 6 tiny; minimal distro 32 files).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -615,9 +636,11 @@ All notable user-visible changes are recorded here. The format follows
   `bt: bd_addr 02:51:49:00:00:01`, `bt: l2cap: 6 channel(s)`), `btsdp`
   (`bt: sdp: service 0x00010000 "QimingOS RFCOMM"`, `bt: sdp: ok (1
   service(s) found)`) and `btrfcomm` (`bt: rfcomm: DLCI 2 (channel 1) up`,
-  `bt: rfcomm: echoed "hello-bt" (8 bytes)`);
-  defaults to `-m 2048M` (203 checks; `QEMU_MEM=1536M` gives 202,
-  `QEMU_MEM=1024M` gives 201), and CI runs the 2048M and 1536M matrices.
+  `bt: rfcomm: echoed "hello-bt" (8 bytes)`); a third QEMU session with
+  `-device rtl8139` checks the RTL8139 boot line, DHCP, `net` status and
+  `ping 10.0.2.2`;
+  defaults to `-m 2048M` (207 checks; `QEMU_MEM=1536M` gives 206,
+  `QEMU_MEM=1024M` gives 205), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
   `/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`,

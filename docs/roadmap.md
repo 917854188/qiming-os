@@ -229,14 +229,17 @@ PIT tick, the `lsusb` shell command and QEMU `-usb -device usb-kbd -device
 usb-mouse` tests). Slice 5.6 adds a Bluetooth host stack (`kernel/bt.c`:
 HCI, L2CAP, SDP client/server and RFCOMM, a virtual HCI controller with a
 simulated SDP/RFCOMM peer, USB HCI transport hooks in `usb.c`, and the
-`bt`/`btsdp`/`btrfcomm` shell commands). The suite passes 203/202/201 checks
+`bt`/`btsdp`/`btrfcomm` shell commands). Slice 5.7 adds a polled RTL8139 NIC
+driver (`10ec:8139`, I/O BAR, 8 KiB RX ring and four TX buffers in
+`kernel/net.c`) selected at boot when no e1000 is present, with a third QEMU
+session using `-device rtl8139`. The suite passes 207/206/205 checks
 at 2048M/1536M/1024M (initrd 38 files, 15 without userland, 6 tiny; minimal
 distro 32 files).
 
 - Networking: e1000 driver, ARP/IPv4/ICMP/DHCP (**done, slice 5.0**);
+  RTL8139 NIC driver and a third QEMU session (**done, slice 5.7**);
   UDP/TCP sockets and the minimal HTTP client (**done, slice 5.1**;
-  remaining: rtl8139 and other QEMU
-  devices, interrupt-driven RX).
+  remaining: virtio-net and other QEMU devices, interrupt-driven RX).
 - TCP server sockets: `listen`/`accept`, the `tcpserv` echo server and a
   QEMU host port forward test (**done, slice 5.3**).
 - Host name resolution: `/etc/hosts`, UDP DNS A queries via the DHCP DNS
