@@ -222,7 +222,11 @@ multi-user permissions (`uid`/`gid` and 12-bit file modes in the VFS and the
 QFS1 entry table, owner/group/other access checks, set-user-ID/set-group-ID
 program bits, syscalls 42..47 `getuid`/`getgid`/`setuid`/`setgid`/`chmod`/
 `chown`, `/etc/passwd`, `/bin/permtest`, and the userland `id`, `chmod`,
-`chown` and setuid-root `su`). The suite passes 196/195/194 checks at
+`chown` and setuid-root `su`). Slice 5.5 adds a USB UHCI host controller
+driver (`kernel/usb.c`: PIIX3 `8086:7020`, control and interrupt transfers,
+device addresses, hub support and a HID boot keyboard, `usb_poll` on the
+PIT tick, the `lsusb` shell command and QEMU `-usb -device usb-kbd -device
+usb-mouse` tests). The suite passes 199/198/197 checks at
 2048M/1536M/1024M (initrd 38 files, 15 without userland, 6 tiny; minimal
 distro 32 files).
 
@@ -241,7 +245,10 @@ distro 32 files).
   slice 5.4**).
 - SMP, ACPI, APIC/IOAPIC timers, dynamic linker,
   POSIX threading (clone), signals expanded.
-- USB host controller support and a Bluetooth stack (HCI transport, L2CAP,
-  SDP, RFCOMM, GATT) — planned for a later milestone after these M5 items.
+- USB: UHCI host controller, device/hub enumeration, HID boot keyboard and
+  the `lsusb` shell command (**done, slice 5.5**; remaining: more transfer
+  types, hubs beyond depth 2).
+- Bluetooth stack (HCI transport, L2CAP, SDP, RFCOMM, GATT) — planned for
+  a later milestone after these M5 items.
 - Portability: factor `arch/x86_64` cleanly, explore riscv64/arm64; LTS
   branch `v0.1-stable` backports.

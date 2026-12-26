@@ -39,7 +39,8 @@ kernel and its distributions follow.
   UDP sockets, a TCP client and a TCP listener) with a `wget` HTTP/1.0 client
   that accepts host names, multi-user permissions (12-bit file modes,
   owner/group/other checks, `chmod`/`chown`, setuid/setgid programs,
-  `/etc/passwd`, `id`, `su`), and userland
+  `/etc/passwd`, `id`, `su`), a USB UHCI host controller with device
+  enumeration, hub support and a HID boot keyboard (`lsusb`), and userland
   programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
@@ -58,6 +59,7 @@ kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
             ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO),
             PCI/e1000 networking (pci.c, net.c), DNS resolver (dns.c), socket layer (sock.c),
+            USB UHCI host controller and HID keyboard (usb.c),
             loadable kernel modules (module.c, modules/hello.c), SYSCALL
             entry, self-tests
 user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
@@ -149,6 +151,16 @@ switches to uid/gid 1000 (`/bin/su` is setuid root, mode 04755). `fork` and
 `execve` inherit credentials and set-user-ID/set-group-ID program bits apply
 on `execve`; syscalls 42..47 are `getuid`, `getgid`, `setuid`, `setgid`,
 `chmod` and `chown`.
+
+USB: the Intel PIIX3 UHCI controller (the QEMU default at `00:01.2`,
+`8086:7020`) is driven by `kernel/usb.c`. `lsusb` lists the attached
+devices; with QEMU started as `-usb -device usb-kbd -device usb-mouse`
+it finds the keyboard and the mouse behind QEMU's automatic root hub.
+`usb_enumerate` assigns addresses through control transfers, reads
+device/configuration descriptors and strings, and the first HID boot
+keyboard gets an interrupt-IN transfer descriptor; key presses are
+translated to ASCII and fed into the same input ring as the PS/2
+keyboard. The controller is polled from the timer tick (`usb_poll`).
 
 `build/data.img` is a 512 KiB QFS1 filesystem attached as the second IDE disk
 (`ata1`) and mounted at `/disk` at boot. The kernel shell's `mkfs [DEV]` and

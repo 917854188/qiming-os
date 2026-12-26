@@ -94,7 +94,7 @@ reimplement it.
 - **M4** `make iso`, Kconfig, release tooling (`make release`,
   tag-driven workflow), `qiming-distro-minimal` example, loadable modules,
   PCI/e1000 networking, an AF_INET socket layer (UDP, TCP client and server),
-  DNS resolution, `wget` and multi-user permissions (uid/gid, file modes,
-  setuid `su`)
+  DNS resolution, `wget`, multi-user permissions (uid/gid, file modes,
+  setuid `su`) and a USB UHCI host controller with HID keyboard
   (all implemented; the first tag **v0.1.0** is pending).
-- Later: USB and Bluetooth, SMP, portability, LTS branches.
+- Later: a Bluetooth stack, SMP, portability, LTS branches.

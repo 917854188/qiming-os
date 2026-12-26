@@ -49,6 +49,10 @@ class Session:
                 "-device", "e1000,netdev=net0,mac=52:54:00:12:34:56",
             ]
         cmd += [
+            # USB UHCI controller with a HID keyboard and mouse (M5 slice 5.5).
+            "-usb",
+            "-device", "usb-kbd",
+            "-device", "usb-mouse",
             "-m", mem or QEMU_MEM,
             "-display", "none",
             "-serial", "stdio",
@@ -252,6 +256,12 @@ def main():
         check("net: e1000 NIC initialised with its MAC address",
               "[ ok ] net: e1000 at 00:03.0, mac 52:54:00:12:34:56, link up" in boot,
               boot)
+        check("usb: UHCI controller initialised and devices enumerated",
+              "[ ok ] usb: UHCI at 00:01.2" in boot
+              and "2 port(s), 3 device(s)" in boot and "QEMU USB Hub" in boot,
+              boot)
+        check("usb: HID keyboard and mouse identified behind the root hub",
+              "QEMU USB Keyboard" in boot and "QEMU USB Mouse" in boot, boot)
         check("interrupts / scheduler initialised", "[ ok ] scheduler" in boot)
         check("paging: physmap extended beyond boot window",
               "physmap covers" in boot and "high at 0x" in boot, boot)
@@ -329,6 +339,12 @@ def main():
         check("lspci: e1000 and other PCI devices listed",
               "8086:100e" in out and "Ethernet controller" in out
               and "8086:1237" in out, out)
+
+        out = s.command("lsusb")
+        check("lsusb: USB keyboard and mouse listed with the HID class",
+              "0627:0001" in out and "QEMU USB Keyboard" in out
+              and "QEMU USB Mouse" in out and "[03/01/01]" in out
+              and "[03/01/02]" in out, out)
 
         out = s.command("net")
         check("net: NIC status shows MAC and unconfigured IPv4",

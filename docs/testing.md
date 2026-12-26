@@ -185,6 +185,11 @@ gid=0(root)`; `sh -c "echo x > /uf.txt; chmod 600 /uf.txt; chown 1000:1000
 `run /bin/su user /bin/id` prints `uid=1000(user) gid=1000(user)`; `run
 /bin/su user /bin/chmod 600 /etc/motd` reports `operation not permitted`
 and exits 1; and `run /bin/su user /bin/cat /etc/passwd` exits 0.
+USB devices are checked at boot: QEMU is started with `-usb -device
+usb-kbd -device usb-mouse`, the boot log must show `[ ok ] usb: UHCI at
+00:01.2` with `2 port(s), 3 device(s)` plus `QEMU USB Keyboard`, `QEMU USB
+Hub` and `QEMU USB Mouse`, and `lsusb` must list `0627:0001`, `QEMU USB
+Keyboard`, `QEMU USB Mouse`, `[03/01/01]` and `[03/01/02]`.
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -208,11 +213,11 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 196 checks (with the userland checkout; the kernel-only build
+reports 199 checks (with the userland checkout; the kernel-only build
 without it is not part of the automated matrix). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(195 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (194 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(198 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (197 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with

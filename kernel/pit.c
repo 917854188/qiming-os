@@ -3,6 +3,7 @@
 #include "io.h"
 #include "pic.h"
 #include "sched.h"
+#include "usb.h"
 
 /*
  * 8253/8254 PIT channel 0 in mode 2 (rate generator) at 100 Hz.
@@ -27,6 +28,7 @@ void pit_irq(void)
 {
     ticks++;
     sched_tick();
+    usb_poll();
 }
 
 u64 pit_ticks(void)

@@ -486,6 +486,33 @@ All notable user-visible changes are recorded here. The format follows
   and size; the initrd now holds 38 files (15 without userland, 6 with every
   Kconfig symbol off) and the minimal distro recipe 32 files; the test suite
   reports 196/195/194 checks at 2048M/1536M/1024M.
+- USB UHCI host controller, device enumeration and HID keyboard (M5 slice
+  5.5): `kernel/usb.c`/`usb.h` drive the Intel PIIX3 UHCI controller
+  (`8086:7020`, I/O BAR at PCI config offset 0x20), disable the legacy
+  keyboard/mouse SMM emulation, allocate a 4 KiB frame list and DMA pages
+  from the PMM and run a control queue head chained to a periodic interrupt
+  queue head. Control transfers use SETUP, DATA0/DATA1 and STATUS transfer
+  descriptors with retries; `usb_enumerate` reads the first 8 bytes of the
+  device descriptor, assigns an address, reads the full device and
+  configuration descriptors and string descriptors, and supports hubs
+  (class 9): downstream ports are powered, queried with class GET_STATUS,
+  reset and enumerated recursively (depth 2, up to 8 ports per hub; the
+  QEMU hub-descriptor request falls back to 8 ports). Addresses 1..127,
+  up to 8 devices. The first HID boot keyboard (interface `03/01/01`) gets
+  an interrupt IN transfer descriptor; `usb_poll` runs from the PIT tick,
+  translates the 8-byte boot report with the US key map (including shift)
+  and feeds new key presses into the shared input ring via `input_push`.
+  `usb_init` runs after interrupts are enabled and before `/sbin/init`;
+  boot prints `[ ok ] usb: UHCI at 00:01.2` with the port and device counts
+  and a `[ ok ] usb: <loc> addr N vvvv:pppp NAME [cc/ss/pp]` line per
+  device; the new shell command `lsusb` lists the devices.
+  `scripts/test.py` starts QEMU with `-usb -device usb-kbd -device
+  usb-mouse` (QEMU places the mouse behind its automatic root hub), checks
+  the UHCI summary, the keyboard/hub/mouse lines and `lsusb` (`0627:0001`,
+  `QEMU USB Keyboard`, `QEMU USB Mouse`, `[03/01/01]`, `[03/01/02]`), three
+  new checks; the suite reports 199/198/197 checks at 2048M/1536M/1024M.
+  The initrd is unchanged (38 files, 15 without userland, 6 tiny; minimal
+  distro 32 files).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -553,9 +580,12 @@ All notable user-visible changes are recorded here. The format follows
   (`-rw------- 1000 1000        3  /uf.txt`), `run /bin/su user /bin/id`
   (`uid=1000(user) gid=1000(user)`), `su user /bin/chmod 600 /etc/motd`
   (`operation not permitted`, exit 1) and `su user /bin/cat /etc/passwd`
-  (exit 0);
-  defaults to `-m 2048M` (196 checks; `QEMU_MEM=1536M` gives 195,
-  `QEMU_MEM=1024M` gives 194), and CI runs the 2048M and 1536M matrices.
+  (exit 0); USB is checked at boot (`[ ok ] usb: UHCI at 00:01.2` with
+  `2 port(s), 3 device(s)`, `QEMU USB Keyboard`, `QEMU USB Hub` and
+  `QEMU USB Mouse`) and with `lsusb` (`0627:0001`, `QEMU USB Keyboard`,
+  `QEMU USB Mouse`, `[03/01/01]`, `[03/01/02]`);
+  defaults to `-m 2048M` (199 checks; `QEMU_MEM=1536M` gives 198,
+  `QEMU_MEM=1024M` gives 197), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
   `/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`,

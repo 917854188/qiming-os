@@ -20,6 +20,7 @@
 #include "module.h"
 #include "pci.h"
 #include "net.h"
+#include "usb.h"
 
 #define LINE_MAX 128
 #define DYN_CMD_MAX 8
@@ -125,6 +126,7 @@ static void cmd_help(void)
     kprintf("  rmmod NAME   unload a kernel module\n");
     kprintf("  lsmod        list loaded kernel modules\n");
     kprintf("  lspci        list PCI devices\n");
+    kprintf("  lsusb        list USB devices\n");
     kprintf("  net          show the e1000 NIC, MAC address and IPv4 configuration\n");
     kprintf("  dhcp         configure IPv4 on the e1000 NIC with DHCP\n");
     kprintf("  ping IP [COUNT]  send ICMP echo requests\n");
@@ -324,6 +326,11 @@ static void cmd_cat(char *arg)
 static void cmd_lspci(void)
 {
     pci_list();
+}
+
+static void cmd_lsusb(void)
+{
+    usb_list();
 }
 
 static void cmd_net(void)
@@ -636,6 +643,8 @@ static void shell_exec(char *cmdline)
         cmd_cat(arg);
     } else if (strcmp(cmd, "lspci") == 0) {
         cmd_lspci();
+    } else if (strcmp(cmd, "lsusb") == 0) {
+        cmd_lsusb();
     } else if (strcmp(cmd, "net") == 0) {
         cmd_net();
     } else if (strcmp(cmd, "dhcp") == 0) {
