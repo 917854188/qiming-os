@@ -139,6 +139,28 @@
 #define QK_SIGALRM 14
 #define QK_SIGTERM 15
 #define QK_SIGCHLD 17
+#define QK_SIGCONT 18
+#define QK_SIGSTOP 19
+#define QK_SIGTSTP 20
+
+/* Job control.  A stopped process does not run until it receives SIGCONT
+ * (or a fatal signal such as SIGKILL).  SIGSTOP always stops the process
+ * and cannot be caught or ignored; SIGTSTP stops it by default (its handler
+ * may be ignored or replaced).  A stopped/continued child is reported to
+ * its parent with wait4() when QK_WUNTRACED / QK_WCONTINUED is given:
+ * stopped -> status == (signal << 8) | 0x7f; continued -> status == 0xffff. */
+#define QK_WNOHANG    1
+#define QK_WUNTRACED  2
+#define QK_WCONTINUED 8
+
+/* wait4() status decoding helpers (posix layout: exit code in bits 8..15,
+ * or the terminating/stopping signal number in the low bits, or 0x7f). */
+#define QK_WIFEXITED(s)   (((s) & 0x7f) == 0)
+#define QK_WEXITSTATUS(s) (((s) >> 8) & 0xff)
+#define QK_WIFSIGNALED(s) ((((s) & 0x7f) != 0) && (((s) & 0x7f) != 0x7f))
+#define QK_WTERMSIG(s)    ((s) & 0x7f)
+#define QK_WIFSTOPPED(s)  (((s) & 0xff) == 0x7f)
+#define QK_WSTOPSIG(s)    (((s) >> 8) & 0xff)
 
 /* sigaction() action: handler == QK_SIG_DFL (0) restores the default action,
  * handler == QK_SIG_IGN (1) ignores the signal, anything else is the address

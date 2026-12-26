@@ -119,10 +119,19 @@ carries 23 files with the userland and the suite passes 142/142 checks at
 `struct qk_utsname`, `-EXDEV`), the `mv`, `uname` and `tail` utilities (17
 userland programs), hardened ATA PIO writes (delays, BSY waits, `FLUSH`
 retries, soft-reset retry) and QFS table rollback on write failure; the
-initrd now carries 26 files with the userland and the suite passes 152/152
-checks at 2 GiB, 151/151 at 1536M and 150/150 at 1024M. Not yet: nested
-signals, `SA_RESTART`, job control, and the kernel shell being replaced by
-`/bin/sh` running as pid 1 in ring 3.
+initrd then carried 26 files with the userland and the suite passed 152/152
+checks at 2 GiB, 151/151 at 1536M and 150/150 at 1024M. Slice 2.4 adds job
+control: `SIGCONT`/`SIGSTOP`/`SIGTSTP` (stop parks the process until
+`SIGCONT`/`SIGKILL`; `SIGSTOP` is uncatchable), `wait4` options
+`QK_WNOHANG`/`QK_WUNTRACED`/`QK_WCONTINUED` with POSIX wait status (exit,
+signal, stop `(sig<<8)|0x7f`, continue `0xffff`), Ctrl-Z queuing `SIGTSTP`,
+the embedded `/bin/jobtest` (5 checks), `sh` background commands `&` and
+the `jobs`/`fg`/`bg` builtins, `kill` names `CONT`/`STOP`/`TSTP` and `cat`
+retrying `-EINTR`; the initrd now carries 27 files with the userland and
+the suite passes 161/161 checks at 2 GiB, 160/160 at 1536M and 159/159 at
+1024M. Not yet: nested signals, `SA_RESTART`, process groups and sessions,
+and the kernel shell being replaced by `/bin/sh` running as pid 1 in ring
+3.
 
 - GDT with TSS, ring 3 code/data segments, syscall/sysret (or int 0x80 first),
   per-process address space (higher-half kernel, user range split), process
@@ -147,8 +156,9 @@ signals, `SA_RESTART`, job control, and the kernel shell being replaced by
 - Better input: ANSI escape parsing, job control (process groups, stopping
   jobs), basic line discipline; VGA framebuffer mode option. (Basic `kill`
   delivery from slice 1.7, `sigaction` handlers and Ctrl-C `SIGINT` from the
-  console are done in slice 2.2; ANSI escapes, nesting and job control are
-  still open.)
+  console are done in slice 2.2; job control, stopping signals and `sh`
+  `jobs`/`fg`/`bg`/`&` are done in slice 2.4; ANSI escapes, process groups
+  and sessions, and signal nesting are still open.)
 - `qpm` package manager prototype implementing `docs/package-format.md`
   (**done, slice 2.0**: `tools/mkpkg.py`, demo repository `/repo` in the
   initrd, `qpm list|info|install|remove` with SHA-256 and ustar validation,

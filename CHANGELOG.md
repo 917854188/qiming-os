@@ -247,20 +247,38 @@ All notable user-visible changes are recorded here. The format follows
   clear after each sector, `FLUSH CACHE` retries and a soft-reset retry per
   sector); `qfs.c` now rolls back the in-memory table when `table_store()`
   fails so a failed write never leaves a phantom entry on disk.
-- `rename` and `uname` syscalls, `mv`/`uname`/`tail` utilities (M3 slice
-  2.3): new syscalls `rename` (32) and `uname` (33, `struct qk_utsname` with
-  65-byte `sysname`, `nodename`, `release`, `version` and `machine` fields;
-  the kernel reports `QimingOS`, `qiming`, `0.1.0`, `M3 slice 2.3`,
-  `x86_64`) and errno `EXDEV` (18). `vfs_rename_from()` and
-  `qfs_file_rename()` rename files on ramfs and QFS1 (same parent, an
-  existing destination file is replaced, cross-filesystem moves return
-  `-EXDEV`, directories `-EPERM`). `qiming-userland` gained `mv` (rename
-  with a copy + unlink fallback on `-EXDEV`), `uname [-asnrvm]` and
-  `tail [-n COUNT] [FILE...]` (17 programs). ATA PIO writes were hardened
-  (`ata_rw`: 400 ns delays via the alternate status port, waits for BSY to
-  clear after each sector, `FLUSH CACHE` retries and a soft-reset retry per
-  sector); `qfs.c` now rolls back the in-memory table when `table_store()`
-  fails so a failed write never leaves a phantom entry on disk.
+- Job control: stopping signals and `sh` jobs (M3 slice 2.4): new UAPI
+  constants `QK_SIGCONT=18`, `QK_SIGSTOP=19`, `QK_SIGTSTP=20`, the wait4
+  option flags `QK_WNOHANG=1`, `QK_WUNTRACED=2`, `QK_WCONTINUED=8` and the
+  status decoding macros `QK_WIFEXITED`/`QK_WEXITSTATUS`/`QK_WIFSIGNALED`/
+  `QK_WTERMSIG`/`QK_WIFSTOPPED`/`QK_WSTOPSIG`. `struct proc` gained
+  `term_signal`, `stopped`, `stop_signal`, `stop_report` and `cont_report`;
+  `proc_check_signals()` stops a process on `SIGSTOP` (never catchable or
+  ignorable: `sigaction` rejects it with `-EINVAL`) or on default `SIGTSTP`
+  (a handler or `SIG_IGN` is honoured), parking it in `sched_sleep_ticks(1)`
+  until `SIGCONT` (which clears pending `SIGSTOP`/`SIGTSTP` and marks the
+  child as continued) or `SIGKILL` (which also wakes a stopped process).
+  `proc_exit_signal(sig)` records the terminating signal separately from the
+  exit code so `wait4()` reports a killed child as the signal number while
+  the kernel shell still shows `128 + signal`; a child whose parent is gone
+  is reaped immediately at exit (no orphan zombies). `proc_wait4(pid, status,
+  options)` honours `WNOHANG` (returns 0 while nothing changed), `WUNTRACED`
+  (reports a stopped child as `(signal << 8) | 0x7f` without reaping it) and
+  `WCONTINUED` (reports `0xffff`), and `wait4` encodes POSIX wait status for
+  exits, signals, stops and continues. Ctrl-Z (`0x1a`) in console reads
+  echoes `^Z`, queues `SIGTSTP` on the reading process and returns `-EINTR`.
+  New embedded `/bin/jobtest` (`user/jobtest.c`, 5 checks: `SIGSTOP` stopped
+  and `SIGCONT` resumed, `SIGTSTP`/`WCONTINUED` 0xffff, `SIGKILL` wakes a
+  stopped child, `WNOHANG` then exit status 7, and a child ignoring `SIGTSTP`
+  is not stopped). `qiming-userland`: `kill` accepts `CONT`, `STOP` and
+  `TSTP` names; `cat` retries reads interrupted with `-EINTR`; `sh` gained
+  job control — `&` starts a background command (printed as `[N] PID`), the
+  `jobs`/`fg [%id]`/`bg [%id]` builtins, a table of up to 8 jobs (4 pids per
+  job), `jobs` listing `Running`/`Stopped`/`Done`, `fg` resuming with
+  `SIGCONT` and waiting in the foreground (reporting `[N] Stopped CMD` if
+  stopped again), `bg` printing `[N] CMD &`, a foreground command stopped by
+  Ctrl-Z becoming a job, and the shell ignoring `SIGINT`/`SIGTSTP` so Ctrl-C
+  and Ctrl-Z affect only the foreground program.
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -294,17 +312,21 @@ All notable user-visible changes are recorded here. The format follows
   `run /bin/sighandler -c` receiving a real Ctrl-C byte on the serial
   console) and the rename/uname utilities (`run /bin/uname -a`, `mv` on
   ramfs and on `/disk`, `mv` replacing an existing file, `tail -n 1` from
-  `sh` and on `/etc/motd`, and `/disk/kept.txt` surviving a reboot);
-  defaults to `-m 2048M` (152 checks; `QEMU_MEM=1536M` gives 151,
-  `QEMU_MEM=1024M` gives 150), and CI runs the 2048M and 1536M matrices.
+  `sh` and on `/etc/motd`, and `/disk/kept.txt` surviving a reboot) and the job-control slice
+  (`run /bin/jobtest` reporting 5 passed checks, `sh` background commands
+  reported as `Done`/`Running` by `jobs`, and an interactive `sh` where
+  Ctrl-Z stops `cat` (`[1] Stopped cat`), `jobs` lists it, `fg %1` resumes
+  it, Ctrl-C kills it (`sh: killed by signal 2`) and the shell exits 0);
+  defaults to `-m 2048M` (161 checks; `QEMU_MEM=1536M` gives 160,
+  `QEMU_MEM=1024M` gives 159), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
-  `/bin/devtest`, `/bin/sighandler`, `/etc/motd` plus
+  `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/etc/motd` plus
   `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
   `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`, `/bin/wc`,
   `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv` and `/bin/uname` when
   `qiming-userland` is present, plus the demo repository `/repo/index.json`
-  and `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (26 files; the boot log
-  reports `ramfs mounted at / (26 files, ...)`, or 9 without the userland
+  and `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (27 files; the boot log
+  reports `ramfs mounted at / (27 files, ...)`, or 10 without the userland
   checkout).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `tools/mkfs.py` QFS1 data disk image builder,
@@ -379,7 +401,7 @@ All notable user-visible changes are recorded here. The format follows
   only the file's `size` bytes).
 - `scripts/test.py`: two truncation checks compared against literal
   backslash-`r`-backslash-`n` instead of CRLF; the ramfs boot check now
-  accepts 4, 5, 7, 8, 11, 12, 18, 20, 21 or 22 files so the boot checks run in
+  accepts 4, 5, 7, 8, 10, 11, 12, 18, 20, 21, 22, 23, 26 or 27 files so the boot checks run in
   every configuration.
 - `user/sigtest.c`: an escaped `\"\/etc\"` literal produced a multi-character
   constant warning; the test string is now `"/etc"`.

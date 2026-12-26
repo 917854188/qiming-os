@@ -116,7 +116,7 @@ void exception_handler(trap_frame_t *tf)
                 pid, name, v, v < 32 ? exception_names[v] : "unknown",
                 (void *)tf->rip, tf->error, (void *)cr2,
                 pid, name, sig, 128 + sig);
-        proc_exit_current(128 + sig);
+        proc_exit_signal(sig);
     }
 
     /* int3 is recoverable in kernel mode: log it and continue. */

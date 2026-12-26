@@ -142,6 +142,16 @@ static i64 console_read_user(u64 ubuf, u64 len)
                 proc_kill(me, QK_SIGINT);
             return -QK_EINTR;
         }
+        if (c == 0x1a) {
+            /* Ctrl-Z: echo ^Z and queue SIGTSTP on the reading process it
+             * stops this process (unless it ignores SIGTSTP) on return to
+             * user mode; read() reports -QK_EINTR. */
+            console_write_n("^Z\n", 3);
+            int me = proc_current_pid();
+            if (me > 0)
+                proc_kill(me, QK_SIGTSTP);
+            return -QK_EINTR;
+        }
         if (c == '\b' || c == 0x7f) {
             if (count > 0) {
                 count--;
@@ -679,20 +689,26 @@ static i64 sys_wait4(u64 upid, u64 ustatus, u64 options, u64 urusage)
 {
     (void)urusage; /* no rusage accounting yet */
     i64 pid = (i64)upid;
-    if (options != 0)
-        return -QK_EINVAL;
     if (pid != -1 && pid <= 0)
+        return -QK_EINVAL;
+    if (options & ~(u64)(QK_WNOHANG | QK_WUNTRACED | QK_WCONTINUED))
         return -QK_EINVAL;
 
     int raw = 0;
-    int child = proc_wait4((int)pid, &raw);
+    int child = proc_wait4((int)pid, &raw, (int)options);
     if (child < 0)
         return child;
+    if (child == 0)
+        return 0; /* QK_WNOHANG: no child changed state */
 
     if (ustatus) {
         int ws;
-        if (raw >= 128)
-            ws = raw & 0x7f; /* killed by signal */
+        if (raw == -131071)
+            ws = 0xffff; /* continued (QK_WCONTINUED) */
+        else if (raw < 0)
+            ws = -raw; /* stopped: (signal << 8) | 0x7f */
+        else if (raw >= 256)
+            ws = raw - 256; /* killed by signal (signal in low bits) */
         else
             ws = (raw & 0xff) << 8; /* normal exit status in bits 8..15 */
         if (copy_to_user(ustatus, &ws, sizeof(ws)) != 0)

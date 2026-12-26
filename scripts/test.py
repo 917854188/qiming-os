@@ -167,11 +167,11 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+              and ("(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
                    or "(20 files" in boot or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot
-                   or "(9 files" in boot or "(8 files" in boot or "(7 files" in boot or "(5 files" in boot
+                   or "(10 files" in boot or "(9 files" in boot or "(8 files" in boot or "(7 files" in boot or "(5 files" in boot
                    or "(4 files" in boot), boot)
-        has_userland = ("(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+        has_userland = ("(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
                         or "(20 files" in boot or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot)
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
@@ -860,6 +860,88 @@ def main():
                   "hello from the ramfs" in out
                   and "run: pid %d exited with status 0" % (rn_pid + 20) in out,
                   out)
+
+            # Job control: stopping signals, wait4 job-control options and
+            # the sh job table.  jobtest forks five children, so new runs
+            # start at rn_pid + 21 + 1 + 5 = rn_pid + 27.
+            jb_pid = rn_pid + 21
+            out = s.command("run /bin/jobtest", timeout=20.0)
+            print("---- jobtest output ----")
+            print(out)
+            print("------------------------")
+            check("jobtest: stopping and resuming signals work",
+                  "jobtest: 5 passed, 0 failed" in out
+                  and "jobtest: FAIL" not in out
+                  and "run: pid %d exited with status 0" % jb_pid in out, out)
+            out = s.command('run /bin/sh -c "sleep 1 & sleep 2; jobs"',
+                            timeout=15.0)
+            check("jobs: a finished background command is reported as Done",
+                  "[1] Done sleep 1" in out
+                  and "run: pid %d exited with status 0" % (jb_pid + 6) in out,
+                  out)
+            out = s.command('run /bin/sh -c "sleep 2 & jobs"', timeout=15.0)
+            check("jobs: a running background command is reported as Running",
+                  "[1] Running sleep 2" in out
+                  and "run: pid %d exited with status 0" % (jb_pid + 9) in out,
+                  out)
+
+            # Interactive sh: Ctrl-Z stops the foreground cat, jobs lists it,
+            # fg resumes it, and Ctrl-C kills it while sh survives.
+            jc_pid = jb_pid + 11
+            start = s.cursor
+            s.send("run /bin/sh")
+            prompt_pos = s.wait_for("$ ", 15.0, start=start)
+            seg = s.snapshot()[start:prompt_pos].decode(errors="replace")
+            check("jobs: /bin/sh starts for the interactive job-control test",
+                  "run: started pid %d (ring 3)" % jc_pid in seg, seg)
+            s.cursor = prompt_pos + 2
+
+            def jc_cmd(cmd, timeout=10.0):
+                start = s.cursor
+                s.send(cmd)
+                end = s.wait_for("$ ", timeout, start=start)
+                s.cursor = end + 2
+                return s.snapshot()[start:end].decode(errors="replace")
+
+            start = s.cursor
+            s.send("cat")
+            time.sleep(0.3)
+            s.proc.stdin.write(b"\x1a")
+            s.proc.stdin.flush()
+            stopped_pos = s.wait_for("[1] Stopped cat", 10.0, start=start)
+            prompt_pos = s.wait_for("$ ", 10.0, start=stopped_pos)
+            seg = s.snapshot()[start:prompt_pos].decode(errors="replace")
+            check("jobs: Ctrl-Z stops the foreground cat and sh reports Stopped",
+                  "^Z" in seg and "[1] Stopped cat" in seg, seg)
+            s.cursor = prompt_pos + 2
+
+            seg = jc_cmd("jobs")
+            check("jobs: the jobs builtin lists the stopped job",
+                  "[1] Stopped cat" in seg, seg)
+            start = s.cursor
+            s.send("fg %1")
+            fg_pos = s.wait_for("[1] cat", 10.0, start=start)
+            seg = s.snapshot()[start:fg_pos + len("[1] cat")].decode(errors="replace")
+            check("jobs: fg resumes the stopped job",
+                  "[1] cat" in seg, seg)
+            start = fg_pos + len("[1] cat")
+            s.send("hello from fg")
+            time.sleep(0.3)
+            s.proc.stdin.write(b"\x03")
+            s.proc.stdin.flush()
+            prompt_pos = s.wait_for("$ ", 10.0, start=start)
+            seg = s.snapshot()[start:prompt_pos].decode(errors="replace")
+            check("jobs: Ctrl-C kills the foreground job and sh survives",
+                  "hello from fg" in seg and "sh: killed by signal 2" in seg,
+                  seg)
+            s.cursor = prompt_pos + 2
+            exit_start = s.cursor
+            s.send("exit 0")
+            end = s.wait_prompt(10.0)
+            seg = s.snapshot()[exit_start:end].decode(errors="replace")
+            check("jobs: the interactive sh exits cleanly after job control",
+                  "run: pid %d exited with status 0" % jc_pid in seg, seg)
+            s.cursor = end + len(PROMPT.encode())
 
         # Final test: deliberate panic prints a diagnostic and halts the CPU.
         start = s.cursor

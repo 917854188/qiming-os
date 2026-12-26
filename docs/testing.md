@@ -35,8 +35,8 @@ again afterwards. A second `runuser` checks that process slots and page
 tables are reusable (pid 9, children 10, 11 and 12). `runfault` runs a ring-3 program
 that dereferences a bad pointer: it must print `user fault`, be killed with
 SIGSEGV (status 139) and leave the shell alive. When the initrd carries the
-userland programs (built from the separate `qiming-userland` repository, 22
-ramfs files instead of 8), the suite drives those too: `run /bin/echo`,
+userland programs (built from the separate `qiming-userland` repository, 27
+ramfs files instead of 10), the suite drives those too: `run /bin/echo`,
 `run /bin/cat /etc/motd`, `run /bin/ls /bin` and `run /bin/ls -l /etc`,
 `run /bin/sh -c "echo sh-works; ls /bin"` (builtin plus a forked command),
 `sh -c "exit 7"`, `sh -c "nosuchcmd"` (exit 127), `sh -c "cd /etc; pwd; ls"`
@@ -115,6 +115,21 @@ replaces an existing file (`echo first > /a.txt; echo second > /b.txt; mv
 `cat`/`ls` confirming the rename on QFS1, `tail -n 1` from `sh` and `run
 /bin/tail -n 1 /etc/motd`, and the renamed `/disk/kept.txt` is read back
 after the reboot in the second QEMU session.
+The job-control slice is checked with `/bin/jobtest` (embedded ring-3
+program): `run /bin/jobtest` reports `jobtest: 5 passed, 0 failed` after
+checking that `SIGSTOP` stops a child (reported with `wait4(WUNTRACED)`),
+`SIGCONT` resumes it, `SIGTSTP` stops it and `WCONTINUED` reports
+`0xffff`, `SIGKILL` wakes and kills a stopped child, `wait4(WNOHANG)`
+returns 0 while the child runs and its exit status later, and a child
+ignoring `SIGTSTP` is not stopped. With the userland present, `sh` job
+control is exercised too: `run /bin/sh -c "sleep 1 & sleep 2; jobs"`
+reports `[1] Done sleep 1`, `run /bin/sh -c "sleep 2 & jobs"` reports
+`[1] Running sleep 2`, and an interactive `run /bin/sh` session sends
+Ctrl-Z while `cat` waits for input (the kernel echoes `^Z`, the shell
+prints `[1] Stopped cat`), `jobs` lists `[1] Stopped cat`, `fg %1`
+prints `[1] cat` and resumes it (a line typed afterwards is echoed and
+read), then Ctrl-C kills the foreground `cat` (`sh: killed by signal
+2`) and `exit 0` returns to the kernel shell.
 `scripts/test.py` copies `build/data.img` (the QFS1 image made by the
 `Makefile`) into a private temporary file and attaches it as the second IDE
 drive, so a test run never dirties the checkout. The suite checks that the
@@ -138,10 +153,11 @@ the register dump. The suite reports `X passed, Y failed` and exits non-zero
 if any check fails. QEMU is killed at the end.
 
 By default each QEMU instance gets `-m 2048M` (the M1 acceptance target) and
-reports 152 checks (with userland; 96 without). Set `QEMU_MEM` to run another
+reports 161 checks (with the userland checkout; the kernel-only build
+without it is not part of the automated matrix). Set `QEMU_MEM` to run another
 size, e.g. `QEMU_MEM=1536M`
-(151 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
-high physmap) or `QEMU_MEM=1024M` (150 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
+(160 checks; the 1.5 GiB case regression-tests the partial 1 GiB chunk of the
+high physmap) or `QEMU_MEM=1024M` (159 checks). Guest RAM above 1 GiB is only mapped when the machine has it;
 with 512 MiB or less the high-memory selftest is reported as not applicable.
 Host RAM: QEMU's guest memory is committed lazily, so `-m 2048M` boots fine on
 a 2 GiB build server with swap enabled (`scripts/test.py` also works with
@@ -155,11 +171,11 @@ user-space programs come from a sibling checkout of
 `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
 `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`, `/bin/wc`,
 `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv` and `/bin/uname` into the
-initrd (26 ramfs files including the
+initrd (27 ramfs files including the
 embedded `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
-`/bin/devtest`, `/bin/sighandler`, `/etc/motd` and the `/repo` demo
+`/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/etc/motd` and the `/repo` demo
 repository); without that checkout it silently builds the kernel with only
-the embedded programs plus the `/repo` demo (9 ramfs files).
+the embedded programs plus the `/repo` demo (10 ramfs files).
 The same `Makefile`
 builds `build/data.img` (QFS1, 64 entries × 64 KiB, 512 KiB data area) with
 `tools/mkfs.py`; `make run` attaches it as the second IDE disk so the shell

@@ -27,7 +27,9 @@ kernel and its distributions follow.
   mappings for user processes, `/dev` character-device nodes (`/dev/null`,
   `/dev/zero`, console aliases and `/dev/mem`) with the `ioctl` syscall
   (`TIOCGWINSZ`), the `rename`/`uname` syscalls (files can be renamed on
-  ramfs and QFS1, including replacing an existing file), and userland
+  ramfs and QFS1, including replacing an existing file), job control
+  (`SIGSTOP`/`SIGTSTP`/`SIGCONT`, `wait4` `WNOHANG`/`WUNTRACED`/`WCONTINUED`,
+  Ctrl-Z, and `sh` `&`/`jobs`/`fg`/`bg`), and userland
   programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
@@ -51,6 +53,7 @@ user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
             signal/small-syscall checks), heaptest.c (/bin/heaptest, brk/mmap
             checks), devtest.c (/bin/devtest, /dev and ioctl checks),
             sighandler.c (/bin/sighandler, signal handler and Ctrl-C checks),
+            jobtest.c (/bin/jobtest, stopping-signal and wait4 checks),
             fault.c (crash demo) with their linker script
 include/uapi/qiming/  public user/kernel ABI headers
 tools/      mkimage.py (disk image builder), mkinitrd.py (ramfs builder),
@@ -95,8 +98,8 @@ Documentation:
 The System V ABI used by the kernel is specified in
 [docs/syscall-abi.md](docs/syscall-abi.md); the shared headers live under
 [include/uapi/qiming/](include/uapi/qiming/). The userland utilities —
-`sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `wc`,
-`grep`, `sleep`, `qpm` on a small freestanding C
+`sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`,
+`tail`, `wc`, `grep`, `sleep`, `qpm`, `mv`, `uname` on a small freestanding C
 library — are developed in the separate repository
 [qiming-userland](https://github.com/917854188/qiming-userland). Clone it
 next to the kernel tree (`../qiming-userland`, or point `USERLAND_DIR` at it)
@@ -107,7 +110,9 @@ into the initrd; the shell command
 `run /bin/sh` then starts the ring-3 shell. The embedded `/bin/heaptest` (no
 userland checkout needed) exercises `brk`, `mmap` and `munmap` from ring 3:
 run `run /bin/heaptest` in the shell, `/bin/devtest` checks the `/dev`
-character devices and `ioctl` (`run /bin/devtest`), and `/bin/sighandler`
+character devices and `ioctl` (`run /bin/devtest`), `/bin/jobtest` checks
+stopping signals and the `wait4` job-control options (`run /bin/jobtest`),
+and `/bin/sighandler`
 exercises `sigaction` handlers and Ctrl-C (`run /bin/sighandler`). The initrd also carries the `/repo`
 demo repository; `run /bin/qpm install hello` installs `/usr/bin/qhello` and
 `/usr/share/qhello.txt` into the ramfs. The

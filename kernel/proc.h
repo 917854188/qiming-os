@@ -81,9 +81,14 @@ int proc_fork(const trap_frame_t *tf);
 int proc_execve(const char *path, u64 uargv, trap_frame_t *tf);
 
 /* wait4(): wait for any child of the calling process (pid == -1) or for child
- * `pid` (pid > 0) to exit. Reaps the child and stores its raw exit code (0..255,
- * or 128 + signal) in *raw_status. Returns the child pid or -errno. */
-int proc_wait4(int pid, int *raw_status);
+ * `pid` (pid > 0) to exit, stop or continue.  `options` is a combination of
+ * QK_WNOHANG, QK_WUNTRACED and QK_WCONTINUED.  The reaped child pid or -errno
+ * is returned; the child's state is stored in *raw_status as:
+ *   0..255        normal exit code
+ *   256 + signal  killed by signal
+ *   -((signal << 8) | 0x7f)  stopped (only with QK_WUNTRACED; child not reaped)
+ *   -131071       continued (only with QK_WCONTINUED; child not reaped) */
+int proc_wait4(int pid, int *raw_status, int options);
 
 /* Copy a NUL-terminated string from user memory into `dst` (at most `max`
  * bytes including the terminator). Returns 0, -QK_EFAULT or -QK_ENAMETOOLONG. */
@@ -127,9 +132,9 @@ int proc_kill(int pid, int sig);
 void proc_check_signals(trap_frame_t *tf);
 
 /* sigaction(): install (act != NULL) a signal handler and/or report the
- * previous action in *old (old != NULL).  Signals 1..31 except SIGKILL can be
- * caught; QK_SIG_DFL and QK_SIG_IGN restore the default / ignore actions.
- * Returns 0 or -QK_EINVAL. */
+ * previous action in *old (old != NULL).  Signals 1..31 except SIGKILL and
+ * SIGSTOP can be caught; QK_SIG_DFL and QK_SIG_IGN restore the default /
+ * ignore actions.  Returns 0 or -QK_EINVAL. */
 int proc_sigaction(int sig, const struct qk_sigaction *act,
                    struct qk_sigaction *old);
 
@@ -140,6 +145,11 @@ i64 proc_sigreturn(trap_frame_t *tf);
 
 /* Terminate the current process with `status`. Never returns. */
 void proc_exit_current(int status) __attribute__((noreturn));
+
+/* Terminate the current process because of signal `sig`: wait4() reports the
+ * child as killed by that signal (status == sig), while the kernel status
+ * shown by the kernel shell stays 128 + sig.  Never returns. */
+void proc_exit_signal(int sig) __attribute__((noreturn));
 
 /* Copy memory to/from the current process's user address space. Return 0 on
  * success or -QK_EFAULT if any page is not a mapped user page. */

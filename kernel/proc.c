@@ -32,9 +32,14 @@ struct proc {
     u64 *pml4;     /* PML4 virtual address (kernel physmap) */
     volatile int exited;
     int exit_code;
+    int term_signal;      /* >0 when the process was killed by a signal */
     u64 pending_signals; /* bit mask of queued signals (bit = signal number) */
     u64 sig_handlers[32]; /* installed handler (0 DFL, 1 IGN, else user VA) */
     u64 sig_frame;        /* user address of the active handler frame, or 0 */
+    u32 stopped;          /* 1 while stopped by SIGSTOP/SIGTSTP */
+    int stop_signal;      /* signal that stopped the process */
+    int stop_report;      /* stop not yet reported to the parent */
+    int cont_report;      /* continued but not yet reported (QK_WCONTINUED) */
     char name[24];
     struct qk_file fds[PROC_MAX_FDS];
     struct vfs_node *cwd;
@@ -261,8 +266,13 @@ static int spawn_image_argv(const u8 *image, u64 size, const char *name,
     procs[idx].exited = 0;
     procs[idx].exit_code = 0;
     procs[idx].pending_signals = 0;
+    procs[idx].term_signal = 0;
     memset(procs[idx].sig_handlers, 0, sizeof(procs[idx].sig_handlers));
     procs[idx].sig_frame = 0;
+    procs[idx].stopped = 0;
+    procs[idx].stop_signal = 0;
+    procs[idx].stop_report = 0;
+    procs[idx].cont_report = 0;
     init_console_fds(&procs[idx]);
     procs[idx].cwd = vfs_root();
     procs[idx].brk_start = img_end;
@@ -403,9 +413,14 @@ int proc_fork(const trap_frame_t *tf)
     procs[idx].exited = 0;
     procs[idx].exit_code = 0;
     procs[idx].pending_signals = 0;
+    procs[idx].term_signal = 0;
     memcpy(procs[idx].sig_handlers, parent->sig_handlers,
            sizeof(procs[idx].sig_handlers));
     procs[idx].sig_frame = parent->sig_frame;
+    procs[idx].stopped = 0;
+    procs[idx].stop_signal = 0;
+    procs[idx].stop_report = 0;
+    procs[idx].cont_report = 0;
     strncpy(procs[idx].name, parent->name, sizeof(procs[idx].name) - 1);
     procs[idx].name[sizeof(procs[idx].name) - 1] = '\0';
     /* The child inherits the open file table and current directory; offsets
@@ -530,6 +545,9 @@ int proc_execve(const char *path, u64 uargv, trap_frame_t *tf)
     memset(p->sig_handlers, 0, sizeof(p->sig_handlers));
     p->sig_frame = 0;
     p->pending_signals = 0;
+    p->stopped = 0;
+    p->stop_report = 0;
+    p->cont_report = 0;
 
     sched_set_user_cr3(new_phys);
     sched_set_current_name(base);
@@ -780,7 +798,42 @@ int copy_string_from_user(char *dst, u64 uva, size_t max)
     return -QK_ENAMETOOLONG;
 }
 
-int proc_wait4(int pid, int *raw_status)
+static void notify_parent_sigchld(struct proc *p)
+{
+    if (p->parent_pid <= 0)
+        return;
+    for (int i = 0; i < MAX_PROCS; i++) {
+        if (procs[i].used && procs[i].pid == p->parent_pid && !procs[i].exited) {
+            procs[i].pending_signals |= 1ULL << QK_SIGCHLD;
+            break;
+        }
+    }
+}
+
+static void reap_proc_slot(struct proc *p)
+{
+    u64 pml4_phys = p->pml4_phys;
+    p->used = 0;
+    p->pml4_phys = 0;
+    p->pml4 = NULL;
+    p->parent_pid = 0;
+    p->pending_signals = 0;
+    p->term_signal = 0;
+    memset(p->sig_handlers, 0, sizeof(p->sig_handlers));
+    p->sig_frame = 0;
+    p->stopped = 0;
+    p->stop_signal = 0;
+    p->stop_report = 0;
+    p->cont_report = 0;
+    memset(p->fds, 0, sizeof(p->fds));
+    p->cwd = NULL;
+    p->brk_start = 0;
+    p->brk_cur = 0;
+    memset(p->vmas, 0, sizeof(p->vmas));
+    paging_destroy_user_space(pml4_phys);
+}
+
+int proc_wait4(int pid, int *raw_status, int options)
 {
     int me = proc_current_pid();
     if (me < 0)
@@ -789,35 +842,38 @@ int proc_wait4(int pid, int *raw_status)
     for (;;) {
         int have_child = 0;
         for (int i = 0; i < MAX_PROCS; i++) {
-            if (!procs[i].used || procs[i].parent_pid != me)
+            struct proc *p = &procs[i];
+            if (!p->used || p->parent_pid != me)
                 continue;
-            if (pid > 0 && procs[i].pid != pid)
+            if (pid > 0 && p->pid != pid)
                 continue;
             have_child = 1;
-            if (procs[i].exited) {
-                int code = procs[i].exit_code;
-                int child = procs[i].pid;
-                u64 pml4_phys = procs[i].pml4_phys;
-                procs[i].used = 0;
-                procs[i].pml4_phys = 0;
-                procs[i].pml4 = NULL;
-                procs[i].parent_pid = 0;
-                procs[i].pending_signals = 0;
-                memset(procs[i].sig_handlers, 0, sizeof(procs[i].sig_handlers));
-                procs[i].sig_frame = 0;
-                memset(procs[i].fds, 0, sizeof(procs[i].fds));
-                procs[i].cwd = NULL;
-                procs[i].brk_start = 0;
-                procs[i].brk_cur = 0;
-                memset(procs[i].vmas, 0, sizeof(procs[i].vmas));
+            if (p->exited) {
+                int child = p->pid;
+                int raw = p->term_signal > 0 ? 256 + p->term_signal
+                                             : p->exit_code;
+                reap_proc_slot(p);
                 if (raw_status)
-                    *raw_status = code;
-                paging_destroy_user_space(pml4_phys);
+                    *raw_status = raw;
                 return child;
+            }
+            if ((options & QK_WUNTRACED) && p->stopped && p->stop_report) {
+                p->stop_report = 0;
+                if (raw_status)
+                    *raw_status = -(int)(((p->stop_signal & 0xff) << 8) | 0x7f);
+                return p->pid;
+            }
+            if ((options & QK_WCONTINUED) && p->cont_report) {
+                p->cont_report = 0;
+                if (raw_status)
+                    *raw_status = -131071;
+                return p->pid;
             }
         }
         if (!have_child)
             return -QK_ECHILD;
+        if (options & QK_WNOHANG)
+            return 0;
         /* The child must run before we can reap it. */
         sched_yield();
     }
@@ -855,10 +911,29 @@ int proc_kill(int pid, int sig)
 
     u64 flags = irq_save();
     for (int i = 0; i < MAX_PROCS; i++) {
-        if (!procs[i].used || procs[i].pid != pid || procs[i].exited)
+        struct proc *p = &procs[i];
+        if (!p->used || p->pid != pid || p->exited)
             continue;
-        if (sig != 0)
-            procs[i].pending_signals |= 1ULL << sig;
+        if (sig == 0) {
+            irq_restore(flags);
+            return 0;
+        }
+        if (sig == QK_SIGCONT) {
+            p->pending_signals &=
+                ~((1ULL << QK_SIGSTOP) | (1ULL << QK_SIGTSTP));
+            if (p->stopped) {
+                p->stopped = 0;
+                p->stop_report = 0;
+                p->cont_report = 1;
+                notify_parent_sigchld(p);
+            }
+        }
+        if (sig == QK_SIGKILL) {
+            /* A fatal signal must also wake a stopped process. */
+            p->stopped = 0;
+            p->stop_report = 0;
+        }
+        p->pending_signals |= 1ULL << sig;
         irq_restore(flags);
         return 0;
     }
@@ -884,7 +959,7 @@ int proc_sigaction(int sig, const struct qk_sigaction *act,
     struct proc *p = proc_current();
     if (!p)
         return -QK_EPERM;
-    if (sig < 1 || sig > 31 || sig == QK_SIGKILL)
+    if (sig < 1 || sig > 31 || sig == QK_SIGKILL || sig == QK_SIGSTOP)
         return -QK_EINVAL;
     if (old) {
         old->sa_handler = p->sig_handlers[sig];
@@ -953,6 +1028,33 @@ void proc_check_signals(trap_frame_t *tf)
             return;
         }
         u64 handler = p->sig_handlers[sig];
+        if (sig == QK_SIGSTOP || sig == QK_SIGTSTP) {
+            /* Default action is to stop; SIGSTOP can never be ignored or
+             * caught, while a SIGTSTP handler (or QK_SIG_IGN) is honoured. */
+            if (sig == QK_SIGSTOP || handler == QK_SIG_DFL) {
+                p->pending_signals &= ~(1ULL << sig);
+                p->stopped = 1;
+                p->stop_signal = sig;
+                p->stop_report = 1;
+                p->cont_report = 0;
+                notify_parent_sigchld(p);
+                while (p->stopped)
+                    sched_sleep_ticks(1);
+                continue;
+            }
+        }
+        if (sig == QK_SIGCONT) {
+            p->pending_signals &= ~(1ULL << sig);
+            p->pending_signals &=
+                ~((1ULL << QK_SIGSTOP) | (1ULL << QK_SIGTSTP));
+            if (p->stopped) {
+                p->stopped = 0;
+                p->stop_report = 0;
+                p->cont_report = 1;
+                notify_parent_sigchld(p);
+            }
+            continue;
+        }
         if (handler == QK_SIG_IGN ||
             (sig == QK_SIGCHLD && handler == QK_SIG_DFL)) {
             p->pending_signals &= ~(1ULL << sig);
@@ -962,7 +1064,7 @@ void proc_check_signals(trap_frame_t *tf)
             p->pending_signals = 0;
             kprintf("[signal] pid %d (%s): killed by signal %d (status %d)\n",
                     p->pid, p->name, sig, 128 + sig);
-            proc_exit_current(128 + sig);
+            proc_exit_signal(sig);
         }
         /* One handler frame at a time: a signal that arrives while a handler
          * is active stays pending until sigreturn(). */
@@ -1008,7 +1110,7 @@ void proc_check_signals(trap_frame_t *tf)
             p->pending_signals = 0;
             kprintf("[signal] pid %d (%s): bad user stack for signal %d\n",
                     p->pid, p->name, sig);
-            proc_exit_current(128 + sig);
+            proc_exit_signal(sig);
         }
         p->pending_signals &= ~(1ULL << sig);
         p->sig_frame = frame_addr;
@@ -1023,18 +1125,28 @@ void proc_check_signals(trap_frame_t *tf)
 void proc_exit_current(int status)
 {
     struct proc *p = proc_current();
+    int orphaned = 0;
     if (p) {
         p->exit_code = status;
         p->exited = 1;
+        p->stopped = 0;
+        p->stop_report = 0;
+        p->cont_report = 0;
         /* Queue SIGCHLD on the parent (ignored by default, but the bit is
-         * tracked if handlers are added later). */
+         * tracked if handlers are added later).  A child whose parent is
+         * already gone (a reparented background job) is reaped immediately
+         * because nobody would ever call wait4() for it. */
         if (p->parent_pid > 0) {
+            int alive = 0;
             for (int i = 0; i < MAX_PROCS; i++) {
                 if (procs[i].used && procs[i].pid == p->parent_pid && !procs[i].exited) {
                     procs[i].pending_signals |= 1ULL << QK_SIGCHLD;
+                    alive = 1;
                     break;
                 }
             }
+            if (!alive)
+                orphaned = 1;
         }
         /* Release open files (and pipe end references) at exit time so that
          * a reader sees EOF even before the parent reaps the zombie. */
@@ -1043,7 +1155,17 @@ void proc_exit_current(int status)
     /* Leave the dying address space before the scheduler reaps the thread;
      * the scheduler switches CR3/TSS on the next context switch. */
     write_cr3(paging_kernel_pml4_phys());
+    if (p && orphaned)
+        reap_proc_slot(p);
     syscall_do_exit();
+}
+
+void proc_exit_signal(int sig)
+{
+    struct proc *p = proc_current();
+    if (p)
+        p->term_signal = sig;
+    proc_exit_current(128 + sig);
 }
 
 int proc_wait(int pid, int *status)
@@ -1059,23 +1181,11 @@ int proc_wait(int pid, int *status)
         if (!p)
             return -1;
         if (p->exited) {
-            int code = p->exit_code;
-            u64 pml4_phys = p->pml4_phys;
-            p->used = 0;
-            p->pml4_phys = 0;
-            p->pml4 = NULL;
-            p->pending_signals = 0;
-            memset(p->sig_handlers, 0, sizeof(p->sig_handlers));
-            p->sig_frame = 0;
-            p->parent_pid = 0;
-            memset(p->fds, 0, sizeof(p->fds));
-            p->cwd = NULL;
-            p->brk_start = 0;
-            p->brk_cur = 0;
-            memset(p->vmas, 0, sizeof(p->vmas));
+            int code = p->term_signal > 0 ? 128 + p->term_signal
+                                          : p->exit_code;
+            reap_proc_slot(p);
             if (status)
                 *status = code;
-            paging_destroy_user_space(pml4_phys);
             return 0;
         }
         /* The exiting process must run to completion before we can reap it. */

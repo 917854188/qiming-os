@@ -72,9 +72,9 @@ pipe descriptors) and `struct qk_timespec { long tv_sec; long tv_nsec; }`.
 | 10 | `exit` | `exit(status)` | **implemented**: terminates the current process; the kernel reaps it, frees its address space and unblocks `wait`; never returns |
 | 11 | `fork` | `fork()` | **implemented**: returns the child pid to the parent and 0 to the child; the child's user address space is a page-by-page copy of the parent's and execution resumes after `fork`; returns `-EAGAIN` if the process/thread tables are full or a page cannot be allocated |
 | 12 | `execve` | `execve(path, argv, envp)` | **implemented**: loads a static ELF64 image from the ramfs over the current process, builds a fresh address space and user stack carrying `[argc][argv...][NULL][envp NULL]`, and starts at the ELF entry point; `envp` is accepted and ignored (empty); returns `-ENOENT` if the file is missing, `-EINVAL` if it is not a loadable ELF64, `-ENOMEM` if image/stack pages cannot be allocated, `-E2BIG` if there are more than 32 arguments, an argument is longer than 127 bytes, or the new stack does not fit; on error the old image keeps running |
-| 13 | `wait4` | `wait4(pid, status, options, rusage)` | **implemented**: `pid` is `-1` (any child) or a specific child pid; `options` must be 0 and `rusage` may be NULL (ignored); blocks (yields) until a child exits, then reaps it and stores the POSIX wait status (int) at `status`: `(exit_code & 0xff) << 8` for a normal exit, the signal number for a child killed by a signal (e.g. 11 = SIGSEGV); `status` may be NULL; returns the reaped pid, `-ECHILD` if the caller has no matching child, `-EINVAL` for bad `pid`/`options`, `-EFAULT` if `status` cannot be written |
+| 13 | `wait4` | `wait4(pid, status, options, rusage)` | **implemented**: `pid` is `-1` (any child) or a specific child pid; `options` is 0 or a combination of `QK_WNOHANG` (1), `QK_WUNTRACED` (2) and `QK_WCONTINUED` (8), other bits return `-EINVAL`; `rusage` may be NULL (ignored); blocks (yields) until a child exits (or stops/continues when requested), then stores the POSIX wait status (int) at `status`: `(exit_code & 0xff) << 8` for a normal exit, the signal number for a child killed by a signal (e.g. 11 = SIGSEGV), `(stop_signal << 8) | 0x7f` for a stopped child (only with `QK_WUNTRACED`; the child is not reaped), and `0xffff` when a stopped child was continued (only with `QK_WCONTINUED`; not reaped); `QK_WNOHANG` returns 0 immediately when no child changed state; an exited child is reaped and its pid returned; `status` may be NULL; returns `-ECHILD` if the caller has no matching child, `-EINVAL` for bad `pid`/`options`, `-EFAULT` if `status` cannot be written |
 | 14 | `getpid` | `getpid()` | **implemented** |
-| 15 | `kill` | `kill(pid, sig)` | **implemented**: `pid` must be a live process (positive; `<= 0` returns `-EINVAL`), `sig` is `0..31` (`QK_SIGHUP=1`..`QK_SIGCHLD=17`); `sig` 0 only probes existence and returns 0, otherwise the signal is queued on the target (`struct proc.pending_signals`); the signal takes effect when the target next returns to ring 3 from a syscall or takes a timer tick: when the target next returns to ring 3 the signal is handled in `proc_check_signals()`: a handler installed with `sigaction()` is entered with the signal number in `RDI` (and returns through `sigreturn()`), `SIG_IGN` drops it, otherwise the default action terminates the process with wait status `128 + sig` (the kernel logs `[signal] pid N (name): killed by signal S`); `SIGCHLD` (posted to the parent when a child exits) is ignored by default; returns 0, `-ESRCH` if no live process has that pid, `-EINVAL` for a bad signal number or pid |
+| 15 | `kill` | `kill(pid, sig)` | **implemented**: `pid` must be a live process (positive; `<= 0` returns `-EINVAL`), `sig` is `0..31` (`QK_SIGHUP=1`..`QK_SIGCHLD=17`); `sig` 0 only probes existence and returns 0, otherwise the signal is queued on the target (`struct proc.pending_signals`); the signal takes effect when the target next returns to ring 3 from a syscall or takes a timer tick: when the target next returns to ring 3 the signal is handled in `proc_check_signals()`: a handler installed with `sigaction()` is entered with the signal number in `RDI` (and returns through `sigreturn()`), `SIG_IGN` drops it, otherwise the default action terminates the process with wait status `128 + sig` (the kernel logs `[signal] pid N (name): killed by signal S`); `SIGCHLD` (posted to the parent when a child exits) is ignored by default; `SIGCONT` clears pending `SIGSTOP`/`SIGTSTP`, wakes a stopped process and marks the child as continued (`wait4(QK_WCONTINUED)` reports `0xffff`); `SIGKILL` also wakes a stopped process; returns 0, `-ESRCH` if no live process has that pid, `-EINVAL` for a bad signal number or pid |
 | 16 | `ioctl` | `ioctl(fd, cmd, arg)` | **implemented**: only `TIOCGWINSZ` (`0x5413`) on the console (`fd` 0/1/2 console descriptors) or a descriptor open on `/dev/tty`, `/dev/console`, `/dev/tty0`, `/dev/ttyS0` or `/dev/kbd0`: fills `struct qk_winsize` (`ws_row=25`, `ws_col=80`, `ws_xpixel=0`, `ws_ypixel=0`) at `arg`, returning 0; `-EFAULT` on a bad `arg`; any other request or descriptor returns `-ENOTTY` (`25`) |
 | 17 | `dup2` | `dup2(oldfd, newfd)` | **implemented**: makes `newfd` refer to the same open file description as `oldfd` (file, console or pipe; a pipe reference is retained), closing whatever `newfd` referred to before; if `oldfd == newfd` and it is valid nothing changes; returns `newfd`; `-EBADF` for an invalid `oldfd` or an out-of-range `newfd`, `-EINVAL` if `newfd` is negative |
 | 18 | `pipe` | `pipe(fds)` | **implemented**: creates a pipe with a 4 KiB buffer and returns two descriptors through the `int fds[2]` user array: `fds[0]` is the read end, `fds[1]` the write end (both read/write capable on the underlying description, but only the respective operation is valid); `-EMFILE` if the process has fewer than two free fds, `-EFAULT` if `fds` cannot be written, `-ENOMEM` if the pipe table is full; pipe data is a kernel buffer shared by all duplicated/inherited descriptors, so `fork` children inherit the pipe ends and closing the last write end makes readers see EOF |
@@ -174,11 +174,13 @@ number and must be documented here in the same PR.
   `user/heaptest.c` → `/bin/heaptest` brk/mmap/munmap checks,
   `user/devtest.c` → `/bin/devtest` `/dev` and `ioctl` checks,
   `user/sighandler.c` → `/bin/sighandler` `sigaction`/Ctrl-C checks,
-  `user/fault.c` crash demo) are linked with `user/user.ld` and embedded in
+  `user/jobtest.c` → `/bin/jobtest` stopping-signal and `wait4` option
+  checks, `user/fault.c` crash demo) are linked with `user/user.ld` and embedded in
   the kernel image by `kernel/userprog.asm`; `make` produces
   `build/user/init.elf`, `build/user/hello.elf`, `build/user/sigtest.elf`,
   `build/user/heaptest.elf`, `build/user/devtest.elf`,
-  `build/user/sighandler.elf` and `build/user/fault.elf`.
+  `build/user/sighandler.elf`, `build/user/jobtest.elf` and
+  `build/user/fault.elf`.
   The full userland — `sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`,
   `touch`, `head` (`-n` lines, `-c` bytes), `tail` (`-n`), `wc`, `grep`,
   `sleep`, `qpm`, `mv`, `uname` and a
@@ -195,9 +197,12 @@ number and must be documented here in the same PR.
   ws_row, ws_col, ws_xpixel, ws_ypixel; }`, the memory protection and mapping flags
   (`QK_PROT_NONE=0`, `QK_PROT_READ=1`, `QK_PROT_WRITE=2`, `QK_MAP_SHARED=0x01`,
   `QK_MAP_PRIVATE=0x02`, `QK_MAP_FIXED=0x10`, `QK_MAP_ANONYMOUS=0x20`), the
-  signal numbers (`QK_SIGHUP=1` .. `QK_SIGCHLD=17`, including `QK_SIGUSR1=10`
-  and `QK_SIGUSR2=12`), `QK_SIG_DFL`/`QK_SIG_IGN`,
-  `struct qk_sigaction`, `struct qk_timeval { long tv_sec; long tv_usec; }`
+  signal numbers (`QK_SIGHUP=1` .. `QK_SIGTSTP=20`, including `QK_SIGUSR1=10`,
+  `QK_SIGUSR2=12`, `QK_SIGCONT=18`, `QK_SIGSTOP=19`, `QK_SIGTSTP=20`),
+  `QK_SIG_DFL`/`QK_SIG_IGN`, the wait4 options `QK_WNOHANG=1`,
+  `QK_WUNTRACED=2`, `QK_WCONTINUED=8` and the status macros `QK_WIFEXITED`,
+  `QK_WEXITSTATUS`, `QK_WIFSIGNALED`, `QK_WTERMSIG`, `QK_WIFSTOPPED`,
+  `QK_WSTOPSIG`, `struct qk_sigaction`, `struct qk_timeval { long tv_sec; long tv_usec; }`
   and `struct qk_utsname` (five 65-byte fields).
   The full device and signal constants are defined in
   `include/uapi/qiming/syscall.h`.
@@ -220,6 +225,17 @@ number and must be documented here in the same PR.
   child commands still die with status 130). Faults in ring 3 (`#PF`, `#GP`,
   `#UD`, `#DE`, `#BP`, `#OF`) act like an unhandled signal: the default
   action kills only the offending process with status `128 + signal`.
+  **Job control**: `SIGSTOP` always stops the process (it cannot be caught
+  or ignored: `sigaction` rejects it with `-EINVAL`), `SIGTSTP` stops by
+  default but a handler or `SIG_IGN` is honoured, and both are cleared and
+  the process resumed by `SIGCONT` (`SIGKILL` also wakes a stopped child).
+  A stopped process does not run until continued; its parent sees it with
+  `wait4(pid, &status, QK_WUNTRACED, NULL)` as status `(signal << 8) | 0x7f`
+  (not reaped) and a continued child with `QK_WCONTINUED` as `0xffff`.
+  Ctrl-Z (`0x1a`) on the console echoes `^Z`, queues `SIGTSTP` on the
+  reading process and makes `read()` return `-EINTR`; the kernel shell
+  discards the line, and `sh` turns the stopped foreground command into a
+  job (`jobs`/`fg`/`bg`/`&`), ignoring `SIGTSTP` itself.
 
 ## User-visible ABI headers
 
