@@ -33,9 +33,11 @@ kernel and its distributions follow.
   (`insmod`/`rmmod`/`lsmod`, ELF64 relocatable objects such as
   `/lib/modules/hello.ko`), PCI enumeration and a polled e1000 network
   driver with ARP, ICMP `ping` and DHCP (`lspci`, `net`, `dhcp`, `ping`
-  shell commands), a small AF_INET socket layer (`socket`/`bind`/`connect`/
-  `sendto`/`recvfrom`: UDP sockets and a minimal TCP client) with a `wget`
-  HTTP/1.0 client, and userland
+  shell commands), host-name resolution (`/etc/hosts` plus UDP DNS A queries
+  to the DHCP DNS server, `gethostbyname` and `dns HOSTNAME`), a small
+  AF_INET socket layer (`socket`/`bind`/`connect`/`sendto`/`recvfrom`: UDP
+  sockets and a minimal TCP client) with a `wget` HTTP/1.0 client that
+  accepts host names, and userland
   programs from the separate
   [qiming-userland](https://github.com/917854188/qiming-userland) repository
   (`sh` with `|` pipelines and `<`/`>`/`>>` redirections, `echo`, `cat`, `ls`,
@@ -53,7 +55,7 @@ boot/       stage1 (512-byte MBR) and stage2 (real-mode -> long-mode loader)
 kernel/     freestanding kernel: console, serial, GDT/IDT, PIC/PIT, keyboard,
             physical/virtual memory, heap, scheduler, processes, ELF64 loader,
             ramfs/VFS, QFS1 on-disk filesystem, block layer (ramdisk, ATA PIO),
-            PCI/e1000 networking (pci.c, net.c), socket layer (sock.c),
+            PCI/e1000 networking (pci.c, net.c), DNS resolver (dns.c), socket layer (sock.c),
             loadable kernel modules (module.c, modules/hello.c), SYSCALL
             entry, self-tests
 user/       freestanding ring-3 programs: init.c (/sbin/init, started at boot),
@@ -109,7 +111,7 @@ five `Kconfig` symbols (`USERLAND`, `DEMO_REPO`, `EMBEDDED_TESTS`, `DEV`,
 `QFS`), `make oldconfig` keeps answers and adds new symbols, and
 `make mrproper` removes `.config` plus the build directory. With no
 `.config` every symbol takes its default (the full build); turning all five
-off gives a tiny build with a 4-file initrd and a ~98 KB kernel that boots
+off gives a tiny build with a 5-file initrd and a ~120 KB kernel that boots
 to the kernel shell. See [docs/kconfig.md](docs/kconfig.md).
 
 The example loadable kernel module is packed as `/lib/modules/hello.ko`.
@@ -127,6 +129,11 @@ UDP sockets and a minimal TCP client) is also in tree: from ring 3,
 a host HTTP server through QEMU slirp, and `/bin/socktest` exercises the
 socket syscalls against host HTTP and UDP-echo servers (see
 `docs/syscall-abi.md` and [docs/roadmap.md](docs/roadmap.md), M5).
+
+Host names: `dns HOSTNAME` resolves through `/etc/hosts` (`localhost`,
+`host`) or an A-record query to the DHCP DNS server (`10.0.2.3` under QEMU
+slirp; try `dns example.com` after `dhcp`), and `wget` accepts
+`http://HOST[:PORT]/PATH` using syscall 39 `gethostbyname`.
 
 `build/data.img` is a 512 KiB QFS1 filesystem attached as the second IDE disk
 (`ata1`) and mounted at `/disk` at boot. The kernel shell's `mkfs [DEV]` and

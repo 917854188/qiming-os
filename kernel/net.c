@@ -780,8 +780,12 @@ static void udp_input(u32 src, u32 dst, const u8 *udp, u16 len)
         return;
     if (ulen > len)
         ulen = len;
-    if (dport == 68 && ulen > 8)
+    if (dport == 68 && ulen > 8) {
         dhcp_input(udp + 8, (u16)(ulen - 8));
+        return;
+    }
+    if (dns_udp_input(sport, dport, udp + 8, (u16)(ulen - 8)))
+        return;
     sock_udp_input(src, sport, dport, udp + 8, (u16)(ulen - 8));
 }
 
@@ -906,7 +910,7 @@ void net_ping_cmd(const char *arg)
         count = 5;
 
     u8 mac[6];
-    if (arp_resolve(dst, mac, 500) != 0) {
+    if (arp_resolve(net_next_hop(dst), mac, 500) != 0) {
         char dst_s[16];
         ip_to_str(dst, dst_s);
         kprintf("ping: %s: no ARP reply\n", dst_s);
@@ -989,6 +993,24 @@ u32 net_my_ip(void)
     return g_ip;
 }
 
+u32 net_dns_server(void)
+{
+    return g_dns;
+}
+
+/* Next hop for a destination: the destination itself when it is on our
+ * subnet (or a broadcast), otherwise the default gateway. */
+u32 net_next_hop(u32 dst_ip)
+{
+    if (g_ip == 0)
+        return 0;
+    if (dst_ip == 0xFFFFFFFFu)
+        return dst_ip;
+    if ((dst_ip & g_mask) == (g_ip & g_mask))
+        return dst_ip;
+    return g_gw;
+}
+
 void net_poll(void)
 {
     if (g_nic_up)
@@ -1016,7 +1038,8 @@ int net_udp_send(u32 dst_ip, u16 sport, u16 dport, const u8 *data, u16 len)
         return -1;
     if ((u32)len + 8 > sizeof(udp))
         return -1;
-    if (!arp_lookup(dst_ip, mac))
+    u32 hop = net_next_hop(dst_ip);
+    if (!hop || !arp_lookup(hop, mac))
         return -1;
     wr16(udp + 0, sport);
     wr16(udp + 2, dport);
@@ -1038,7 +1061,8 @@ int net_tcp_send(u32 dst_ip, u16 sport, u16 dport, u32 seq, u32 ack, u8 flags,
         return -1;
     if ((u32)len + 20 > sizeof(seg))
         return -1;
-    if (!arp_lookup(dst_ip, mac))
+    u32 hop = net_next_hop(dst_ip);
+    if (!hop || !arp_lookup(hop, mac))
         return -1;
     memset(seg, 0, 20);
     wr16(seg + 0, sport);

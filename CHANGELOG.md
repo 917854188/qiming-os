@@ -421,6 +421,25 @@ All notable user-visible changes are recorded here. The format follows
   has 30 files (12 without userland, 4 tiny); the minimal distro 25; the
   suite passes 182/181/180 checks at 2048M/1536M/1024M. The e1000 TX
   descriptor-reuse bug and the user-CR3 MMIO fault are fixed (see Fixed).
+- Host-name resolution and `wget` host names (M5 slice 5.2): `kernel/dns.c`
+  resolves names through `/etc/hosts` (packed in the initrd with `127.0.0.1
+  localhost`, `10.0.2.2 host` and `10.0.2.3 dns`), dotted-quad IPv4 literals,
+  and DNS A-record queries sent over UDP port 53 to the DHCP DNS server
+  (`10.0.2.3` under QEMU slirp; three attempts 700 ms apart, response parsing
+  with name compression and CNAME-safe answer walking). New syscall 39
+  `gethostbyname(name, addr)` returns a network-order IPv4 address (`-ENOENT`
+  when not found, `-ETIMEDOUT`, `-ENETUNREACH`/`-EHOSTUNREACH` without a
+  configured network, `-EINVAL` for a bad name); `kernel/net.c` gains
+  `net_dns_server()`, `net_next_hop()` (on-link versus gateway routing used by
+  the UDP/TCP senders and `ping`), `dns_udp_input()` delivery and the `dns
+  HOSTNAME` shell command (also listed by `help`); `qiming-userland` adds the
+  `qk_gethostbyname` wrapper, the matching ABI declarations and lets `wget`
+  accept `http://HOST[:PORT]/PATH`. The initrd now holds 31 files (13 without
+  the userland checkout, 5 with every Kconfig symbol off) and the minimal
+  distro recipe 26 files; the test suite reports 187/186/185 checks at
+  2048M/1536M/1024M (the DNS checks cover `dns 10.0.2.2`, the `/etc/hosts`
+  name `host`, a real `example.com` A lookup through the slirp DNS server,
+  and `wget http://host:PORT/hello.txt` saved to `/dlhost.txt`).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -475,19 +494,23 @@ All notable user-visible changes are recorded here. The format follows
   failed` against host HTTP and UDP-echo servers reached through slirp, and
   `run /bin/wget http://10.0.2.2:PORT/hello.txt /dl.txt` printing `HTTP/1.0
   200 OK` and `saved 21 bytes`, followed by `cat /dl.txt` returning `hello
-  from the socket`);
-  defaults to `-m 2048M` (182 checks; `QEMU_MEM=1536M` gives 181,
-  `QEMU_MEM=1024M` gives 180), and CI runs the 2048M and 1536M matrices.
+  from the socket`), and the host-name scenarios (`dns 10.0.2.2` returning
+  `dns: 10.0.2.2 -> 10.0.2.2`, `dns host` resolving from `/etc/hosts` to
+  `10.0.2.2`, `dns example.com` resolving an A record through the slirp
+  DNS server, and `wget http://host:PORT/hello.txt` saved to `/dlhost.txt`
+  and read back with `cat /dlhost.txt`);
+  defaults to `-m 2048M` (187 checks; `QEMU_MEM=1536M` gives 186,
+  `QEMU_MEM=1024M` gives 185), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
-  `/etc/motd`, `/lib/modules/hello.ko` (the example loadable module) plus
+  `/etc/hosts`, `/etc/motd`, `/lib/modules/hello.ko` (the example loadable module) plus
   `/bin/sh`, `/bin/echo`, `/bin/cat`, `/bin/ls`, `/bin/rm`, `/bin/mkdir`,
   `/bin/kill`, `/bin/cp`, `/bin/touch`, `/bin/head`, `/bin/tail`, `/bin/wc`,
   `/bin/grep`, `/bin/sleep`, `/bin/qpm`, `/bin/mv`, `/bin/uname` and
   `/bin/wget` when `qiming-userland` is present, plus the demo repository
-  `/repo/index.json` and `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (30
-  files; the boot log reports `ramfs mounted at / (30 files, ...)`, or 12
-  without the userland checkout, or 4 with every Kconfig symbol off).
+  `/repo/index.json` and `/repo/pool/hello/hello-1.0.0-x86_64.qpk` (31
+  files; the boot log reports `ramfs mounted at / (31 files, ...)`, or 13
+  without the userland checkout, or 5 with every Kconfig symbol off).
 - Tooling: `tools/mkimage.py` disk image builder, `tools/mkinitrd.py` ramfs
   image builder, `tools/mkfs.py` QFS1 data disk image builder,
   `tools/mkpkg.py` `.qpk`/repository builder (the `/repo` demo),
@@ -580,7 +603,7 @@ All notable user-visible changes are recorded here. The format follows
   only the file's `size` bytes).
 - `scripts/test.py`: two truncation checks compared against literal
   backslash-`r`-backslash-`n` instead of CRLF; the ramfs boot check now
-  accepts 4, 5, 7, 8, 10, 11, 12, 18, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29 or 30 files
+  accepts 4, 5, 7, 8, 10, 11, 12, 18, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30 or 31 files
   so the boot checks run in every configuration.
 - `scripts/test.py` required a particular interleaving of the two `demo`
   threads (`demo1 step 2` before `demo2 step 4`); under timer preemption

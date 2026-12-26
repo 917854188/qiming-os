@@ -128,6 +128,7 @@ static void cmd_help(void)
     kprintf("  net          show the e1000 NIC, MAC address and IPv4 configuration\n");
     kprintf("  dhcp         configure IPv4 on the e1000 NIC with DHCP\n");
     kprintf("  ping IP [COUNT]  send ICMP echo requests\n");
+    kprintf("  dns HOSTNAME resolve a host name (/etc/hosts or DNS)\n");
     for (int i = 0; i < DYN_CMD_MAX; i++) {
         if (dyn_cmds[i].used)
             kprintf("  %s (module command)\n", dyn_cmds[i].name);
@@ -338,6 +339,11 @@ static void cmd_dhcp(void)
 static void cmd_ping(char *arg)
 {
     net_ping_cmd(arg);
+}
+
+static void cmd_dns(char *arg)
+{
+    net_dns_cmd(arg);
 }
 
 static void cmd_lsblk(void)
@@ -636,6 +642,8 @@ static void shell_exec(char *cmdline)
         cmd_dhcp();
     } else if (strcmp(cmd, "ping") == 0) {
         cmd_ping(arg);
+    } else if (strcmp(cmd, "dns") == 0) {
+        cmd_dns(arg);
     } else if (strcmp(cmd, "lsblk") == 0) {
         cmd_lsblk();
     } else if (strcmp(cmd, "blkread") == 0) {

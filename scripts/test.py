@@ -220,12 +220,12 @@ def main():
         check("kernel heap initialised", "[ ok ] kheap" in boot)
         check("ramfs mounted from the embedded initrd",
               "[ ok ] vfs: ramfs mounted at / (" in boot
-              and ("(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
-                   or "(20 files" in boot or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot
+              and ("(31 files" in boot or "(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+                   or "(20 files" in boot or "(18 files" in boot or "(13 files" in boot or "(12 files" in boot or "(11 files" in boot
                    or "(10 files" in boot or "(9 files" in boot or "(8 files" in boot or "(7 files" in boot or "(5 files" in boot
                    or "(4 files" in boot), boot)
-        has_userland = ("(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
-                        or "(20 files" in boot or "(18 files" in boot or "(12 files" in boot or "(11 files" in boot)
+        has_userland = ("(31 files" in boot or "(30 files" in boot or "(29 files" in boot or "(28 files" in boot or "(27 files" in boot or "(26 files" in boot or "(23 files" in boot or "(22 files" in boot or "(21 files" in boot
+                        or "(20 files" in boot or "(18 files" in boot or "(13 files" in boot or "(12 files" in boot or "(11 files" in boot)
         check("block layer: ramdisk and ATA disk registered",
               "[ ok ] block:" in boot and "ram0 (128 sectors)" in boot
               and "ata0 (" in boot, boot)
@@ -339,6 +339,17 @@ def main():
         check("ping: two echoes are sent and received",
               "bytes=56" in out and out.count("ping: reply from 10.0.2.2:") == 2
               and "ping: 2 sent, 2 received, 0% loss" in out, out)
+
+        out = s.command("dns 10.0.2.2", timeout=10.0)
+        check("dns: a dotted-quad address resolves to itself",
+              "dns: 10.0.2.2 -> 10.0.2.2" in out, out)
+        out = s.command("dns host", timeout=10.0)
+        check("dns: /etc/hosts names resolve without the network",
+              "dns: host -> 10.0.2.2" in out, out)
+        out = s.command("dns example.com", timeout=20.0)
+        check("dns: an A record resolves via the slirp DNS server",
+              re.search(r"dns: example\.com -> \d+\.\d+\.\d+\.\d+", out)
+              is not None, out)
 
         out = s.command("bogus-command")
         check("unknown command handled", "unknown command" in out, out)
@@ -1053,6 +1064,18 @@ def main():
             check("sockets: the downloaded file has the expected contents",
                   "hello from the socket" in out
                   and "run: pid %d exited with status 0" % (rn_pid + 36) in out,
+                  out)
+            out = s.command("run /bin/wget http://host:%d/hello.txt /dlhost.txt"
+                            % http_port, timeout=25.0)
+            check("sockets: wget resolves a host name through /etc/hosts",
+                  "wget: HTTP/1.0 200 OK" in out
+                  and "wget: saved 21 bytes to /dlhost.txt" in out
+                  and "run: pid %d exited with status 0" % (rn_pid + 37) in out,
+                  out)
+            out = s.command("run /bin/cat /dlhost.txt", timeout=15.0)
+            check("sockets: the file fetched by host name has the right contents",
+                  "hello from the socket" in out
+                  and "run: pid %d exited with status 0" % (rn_pid + 38) in out,
                   out)
 
         # Loadable kernel modules: /lib/modules/hello.ko is an ELF64

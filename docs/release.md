@@ -76,8 +76,8 @@ qemu-system-x86_64 -cdrom qiming-os-0.1.0.iso -boot d \
   -m 2048M -display none -serial stdio -monitor none -no-reboot
 ```
 
-The README prints `ramfs mounted at / (30 files, ... bytes)` on the default
-configuration; the `distro/minimal` recipe prints 25 files.
+The README prints `ramfs mounted at / (31 files, ... bytes)` on the default
+configuration; the `distro/minimal` recipe prints 26 files.
 
 ## Versioning
 
@@ -126,6 +126,7 @@ release. The regular CI workflow still builds and tests `main` on every push.
 Release tooling, the tag-driven workflow and the docs on this page are
 implemented (M4 slice 3.3), loadable kernel modules (slice 3.4:
 `insmod`/`rmmod`/`lsmod` with an ELF64 loader and `/lib/modules/hello.ko`)
-are in tree, and M5 slices 5.0/5.1 add PCI/e1000 IPv4 networking plus the
-AF_INET socket layer and `wget`. A real signed `v0.1.0` release (tag,
+are in tree, and M5 slices 5.0/5.1/5.2 add PCI/e1000 IPv4 networking, the
+AF_INET socket layer, DNS/host-name resolution and `wget`. A real signed
+`v0.1.0` release (tag,
 changelog section, optional GPG key) has not been published yet.

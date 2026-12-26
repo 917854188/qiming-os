@@ -212,15 +212,23 @@ IPv4/ICMP echo and a DHCP client, with the `net`, `dhcp` and `ping IP
 [COUNT]` shell commands; QEMU's default e1000 NIC works with user-mode
 networking. Slice 5.1 adds the AF_INET socket layer (`kernel/sock.c`:
 `SOCK_DGRAM` UDP and a client-only `SOCK_STREAM` TCP, syscalls 34..38),
-`/bin/socktest` and the userland `wget` HTTP/1.0 client. The suite passes
-182/181/180 checks at 2048M/1536M/1024M (initrd 30 files, 12 without
-userland, 4 tiny; minimal distro 25 files).
+`/bin/socktest` and the userland `wget` HTTP/1.0 client. Slice 5.2 adds
+host-name resolution (`kernel/dns.c`: `/etc/hosts` and UDP DNS A queries to
+the DHCP DNS server, `gethostbyname` syscall 39, the `dns HOSTNAME` shell
+command and host-name URLs in `wget`). The suite passes 187/186/185 checks
+at 2048M/1536M/1024M (initrd 31 files, 13 without userland, 5 tiny;
+minimal distro 26 files).
 
 - Networking: e1000 driver, ARP/IPv4/ICMP/DHCP (**done, slice 5.0**);
   UDP/TCP sockets and the minimal HTTP client (**done, slice 5.1**;
-  remaining: DNS resolver, TCP server sockets (`listen`/`accept`), rtl8139
-  and other QEMU devices, interrupt-driven RX).
+  remaining: TCP server sockets (`listen`/`accept`), rtl8139 and other QEMU
+  devices, interrupt-driven RX).
+- Host name resolution: `/etc/hosts`, UDP DNS A queries via the DHCP DNS
+  server, `gethostbyname` (39) and `wget http://HOST/...` (**done, slice
+  5.2**).
 - SMP, ACPI, APIC/IOAPIC timers, multi-user permissions, dynamic linker,
   POSIX threading (clone), signals expanded.
+- USB host controller support and a Bluetooth stack (HCI transport, L2CAP,
+  SDP, RFCOMM, GATT) — planned for a later milestone after these M5 items.
 - Portability: factor `arch/x86_64` cleanly, explore riscv64/arm64; LTS
   branch `v0.1-stable` backports.

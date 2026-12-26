@@ -13,14 +13,14 @@ Without a `.config` file every symbol takes its declared default, so a plain
 
 | Symbol | Default | Effect |
 |---|---|---|
-| `CONFIG_USERLAND` | `y` | Pack the `qiming-userland` programs (`/bin/sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `tail`, `wc`, `grep`, `sleep`, `qpm`, `mv`, `uname`) into the initrd when a `USERLAND_DIR` checkout is present. |
+| `CONFIG_USERLAND` | `y` | Pack the `qiming-userland` programs (`/bin/sh`, `echo`, `cat`, `ls`, `rm`, `mkdir`, `kill`, `cp`, `touch`, `head`, `tail`, `wc`, `grep`, `sleep`, `qpm`, `mv`, `uname`, `wget`) into the initrd when a `USERLAND_DIR` checkout is present. |
 | `CONFIG_DEMO_REPO` | `y` | Build and pack the `/repo` demo package repository (`index.json` + `pool/hello/hello-1.0.0-x86_64.qpk`) used by the `qpm` tests. |
 | `CONFIG_EMBEDDED_TESTS` | `y` | Pack the six ring-3 self-test programs: `/bin/sigtest`, `/bin/heaptest`, `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`. |
 | `CONFIG_DEV` | `y` | Create the `/dev` character-device nodes at boot (`vfs_dev_init()`). With it off the `[ ok ] dev:` line disappears and `/dev` is empty. |
 | `CONFIG_QFS` | `y` | Mount the QFS1 filesystem on `ata1` at `/disk` during boot (`qfs_init()`). With it off there is no `/disk` mount. |
 
 With every symbol enabled and a userland checkout present, the initrd holds
-30 files. The core entries (`/sbin/init`, `/bin/hello`, `/etc/motd` and the
+31 files. The core entries (`/sbin/init`, `/bin/hello`, `/etc/hosts`, `/etc/motd` and the
 example module `/lib/modules/hello.ko`) are always packed; the symbols gate
 the rest. With no `.config` the defaults are all `y`.
 
@@ -68,18 +68,18 @@ make defconfig
 make USERLAND_DIR=../qiming-userland
 ```
 
-Partial build without userland, `/dev` or `/disk` (12 initrd files: init,
-hello, motd, the six self-tests, the example module `hello.ko` and the two
-`/repo` files):
+Partial build without userland, `/dev` or `/disk` (13 initrd files: init,
+hello, hosts, motd, the six self-tests, the example module `hello.ko` and
+the two `/repo` files):
 
 ```sh
 printf '1\n4\n5\ns\n' | make menuconfig   # toggle USERLAND, DEV, QFS off
 make
 ```
 
-Tiny build — everything off (4 initrd files: `/sbin/init`, `/bin/hello`,
-`/etc/motd`, `/lib/modules/hello.ko`; about a 98 KB kernel; boots to the
-kernel shell):
+Tiny build — everything off (5 initrd files: `/sbin/init`, `/bin/hello`,
+`/etc/hosts`, `/etc/motd`, `/lib/modules/hello.ko`; about a 120 KB kernel;
+boots to the kernel shell):
 
 ```sh
 printf '1\n2\n3\n4\n5\ns\n' | make menuconfig
@@ -96,7 +96,7 @@ build/autoconf.h`), for example in a distribution recipe that ships its own
 The CI workflow first runs a Kconfig smoke test: it drives `make menuconfig`
 non-interactively to turn all five symbols off, builds, checks that
 `build/initrd.img` is smaller than 60 KB, boots the tiny image and requires
-the boot log to show `ramfs mounted at / (4 files` and the `qiming> `
+the boot log to show `ramfs mounted at / (5 files` and the `qiming> `
 prompt. The main build step then runs `make defconfig && make clean && make`
 so the default configuration is exercised on every push, followed by the
 2 GiB and 1.5 GiB test suites.

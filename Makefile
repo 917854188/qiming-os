@@ -151,9 +151,10 @@ $(BUILD)/user/%.elf: $(BUILD)/user/%.o user/user.ld
 # M4 slice 3.4), plus the self-test programs (/bin/sigtest, /bin/heaptest,
 # /bin/devtest, /bin/sighandler, /bin/jobtest and /bin/socktest) when
 # CONFIG_EMBEDDED_TESTS=y,
-# the /repo demo repository when CONFIG_DEMO_REPO=y and the qiming-userland
-# programs when CONFIG_USERLAND=y and a built checkout is found.  A default
-# build packs 29 files (12 without userland, 4 with every Kconfig symbol off).
+# /etc/hosts (name resolution entries for the DNS slice), the /repo demo
+# repository when CONFIG_DEMO_REPO=y and the qiming-userland programs when
+# CONFIG_USERLAND=y and a built checkout is found.  A default build packs
+# 31 files (13 without userland, 5 with every Kconfig symbol off).
 $(BUILD)/initrd/root/sbin/init: $(BUILD)/user/init.elf
 	@mkdir -p $(dir $@)
 	cp $< $@
@@ -192,6 +193,12 @@ $(BUILD)/initrd/root/etc/motd:
 	@mkdir -p $(dir $@)
 	printf 'QimingOS 0.1.0 -- hello from the ramfs\n' > $@
 
+# Static host names used by `dns` and wget (M5 slice 5.2).  The addresses are
+# the QEMU slirp gateway and the slirp DNS/WINS server.
+$(BUILD)/initrd/root/etc/hosts:
+	@mkdir -p $(dir $@)
+	printf '127.0.0.1 localhost\n10.0.2.2 host\n10.0.2.3 dns\n' > $@
+
 # Example loadable kernel module: an ELF64 relocatable object (ET_REL) built
 # with the kernel's freestanding flags and loaded with `insmod` at run time.
 $(BUILD)/modules/hello.ko: kernel/modules/hello.c include/qiming/module.h $(BUILD)/config.mk $(BUILD)/autoconf.h
@@ -214,7 +221,7 @@ $(BUILD)/initrd/root/repo/pool/hello/hello-1.0.0-x86_64.qpk: tools/mkpkg.py $(BU
 	$(PYTHON) tools/mkpkg.py $(BUILD)/initrd/root/repo hello 1.0.0 x86_64 "Example QimingOS package" $(BUILD)/user/hello.elf:usr/bin/qhello $(BUILD)/repo/hello.txt:usr/share/qhello.txt
 endif
 
-$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/lib/modules/hello.ko $(EMBEDDED_TEST_BINS) $(BUILD)/initrd/root/etc/motd $(REPO_BIN) $(USERLAND_BINS) $(OVERLAY_FILES)
+$(BUILD)/initrd.img: tools/mkinitrd.py $(BUILD)/initrd/root/sbin/init $(BUILD)/initrd/root/bin/hello $(BUILD)/initrd/root/lib/modules/hello.ko $(EMBEDDED_TEST_BINS) $(BUILD)/initrd/root/etc/motd $(BUILD)/initrd/root/etc/hosts $(REPO_BIN) $(USERLAND_BINS) $(OVERLAY_FILES)
 	$(PYTHON) tools/mkinitrd.py $@ $(BUILD)/initrd/root $(if $(strip $(INITRD_OVERLAY)),"$(INITRD_OVERLAY)")
 
 ifeq ($(CONFIG_USERLAND),y)

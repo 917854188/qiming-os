@@ -51,6 +51,7 @@
 #define QK_SYS_connect     36
 #define QK_SYS_sendto      37
 #define QK_SYS_recvfrom    38
+#define QK_SYS_gethostbyname 39
 
 /* Error numbers.  System calls return -errno in RAX when they fail. */
 #define QK_EPERM            1
@@ -258,5 +259,12 @@ struct qk_sockaddr_in {
     unsigned int sin_addr;
     unsigned char sin_zero[8];
 };
+
+/* gethostbyname(39): resolve a host name (dotted quad, /etc/hosts entry or
+ * DNS A record) and write the IPv4 address in network byte order to *addr.
+ * Returns 0, -QK_ENOENT when the name does not resolve, -QK_ETIMEDOUT on a
+ * DNS timeout, -QK_ENETUNREACH when no network/IP/DNS is configured and
+ * -QK_EINVAL for a malformed name. */
+int gethostbyname(const char *name, unsigned int *addr);
 
 #endif /* QIMING_UAPI_SYSCALL_H */

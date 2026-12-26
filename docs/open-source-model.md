@@ -93,6 +93,6 @@ reimplement it.
 - **M3** VFS + ramfs/QFS, block driver, `qpm` package manager prototype.
 - **M4** `make iso`, Kconfig, release tooling (`make release`,
   tag-driven workflow), `qiming-distro-minimal` example, loadable modules,
-  PCI/e1000 networking, an AF_INET socket layer and `wget`
+  PCI/e1000 networking, an AF_INET socket layer, DNS resolution and `wget`
   (all implemented; the first tag **v0.1.0** is pending).
-- Later: networking, SMP, portability, LTS branches.
+- Later: USB and Bluetooth, SMP, portability, LTS branches.

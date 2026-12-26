@@ -9,6 +9,7 @@
 #include "vfs.h"
 #include "pipe.h"
 #include "sock.h"
+#include "net.h"
 #include "pit.h"
 #include "string.h"
 #include "types.h"
@@ -791,6 +792,26 @@ static i64 sys_munmap(u64 addr, u64 len)
     return proc_munmap(addr, len);
 }
 
+/* gethostbyname(39): resolve HOSTNAME via /etc/hosts or DNS and store the
+ * IPv4 address in network byte order (like sin_addr) at *uaddr. */
+static i64 sys_gethostbyname(u64 uname, u64 uaddr)
+{
+    char name[256];
+    int r = copy_string_from_user(name, uname, sizeof(name));
+    if (r != 0)
+        return r;
+    u32 ip = 0;
+    i64 rr = net_dns_resolve(name, &ip);
+    if (rr < 0)
+        return rr;
+    if (uaddr) {
+        u32 net_ip = __builtin_bswap32(ip);
+        if (copy_to_user(uaddr, &net_ip, sizeof(net_ip)) != 0)
+            return -QK_EFAULT;
+    }
+    return 0;
+}
+
 static void sys_exit(u64 code)
 {
     proc_exit_current((int)code);
@@ -876,6 +897,9 @@ void syscall_dispatch(trap_frame_t *tf)
         break;
     case QK_SYS_recvfrom:
         ret = sock_sys_recvfrom(a1, a2, a3, a4, a5, a6);
+        break;
+    case QK_SYS_gethostbyname:
+        ret = sys_gethostbyname(a1, a2);
         break;
     case QK_SYS_fork:
         ret = sys_fork(tf);
