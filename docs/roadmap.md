@@ -245,15 +245,20 @@ I/O queues, NVM Read/Write/Flush) and a seventh QEMU session with `-device
 nvme -device nvme-ns`. Slice 6.1 compresses the embedded initrd with an
 LZ4 block (`QILZ`, decoded by `vfs_init()`), cutting the default kernel
 image from 508044 to 200844 bytes and leaving headroom inside the
-bootloader's 512 KiB bounce limit. The suite passes 229/228/227 checks at
+bootloader's 512 KiB bounce limit. Slice 6.2 adds a legacy virtio-pci
+virtio-net driver (`kernel/net.c`, queue 0 RX / queue 1 TX, 10-byte
+`virtio_net_hdr`, `VIRTIO_NET_F_MAC`) and an eighth QEMU session with
+`-device virtio-net-pci`. The suite passes 233/232/231 checks at
 2048M/1536M/1024M (initrd 38 files, 15 without userland, 6 tiny; minimal
 distro 32 files).
 
 - Networking: e1000 driver, ARP/IPv4/ICMP/DHCP (**done, slice 5.0**);
   RTL8139 NIC driver and a third QEMU session (**done, slice 5.7**);
   e1000e (82574L) NIC driver and a sixth QEMU session (**done, slice 5.10**);
+  virtio-net (legacy virtio-pci) NIC driver and an eighth QEMU session
+  (**done, slice 6.2**);
   UDP/TCP sockets and the minimal HTTP client (**done, slice 5.1**;
-  remaining: virtio-net and other QEMU devices, interrupt-driven RX).
+  remaining: other QEMU devices, interrupt-driven RX).
 - AHCI SATA controller: `pci_find_class`, polled AHCI driver
   (`kernel/ahci.c`), `IDENTIFY`, `READ/WRITE DMA EXT`, `FLUSH CACHE
   EXT`, block devices `ahci0`..`ahci5`, QFS1 on a SATA disk and a fourth

@@ -81,6 +81,12 @@ class Session:
                 "-netdev", "user,id=net0",
                 "-device", "e1000e,netdev=net0,mac=52:54:00:12:34:56",
             ]
+        if nic == "virtio-net":
+            # Legacy virtio-net-pci NIC (M5 slice 6.2).
+            cmd += [
+                "-netdev", "user,id=net0",
+                "-device", "virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56",
+            ]
         cmd += [
             # USB UHCI controller with a HID keyboard and mouse (M5 slice 5.5).
             "-usb",
@@ -1519,6 +1525,32 @@ def main():
                 os.unlink(nvme_disk)
             except OSError:
                 pass
+
+    # Eighth QEMU boot: the legacy virtio-net-pci driver (M5 slice 6.2).
+    s8 = Session(nic="virtio-net")
+    try:
+        end8 = s8.wait_prompt(BOOT_TIMEOUT)
+        boot8 = s8.snapshot()[:end8].decode(errors="replace")
+        s8.cursor = end8 + len(PROMPT.encode())
+        check("virtio-net: NIC initialised with its MAC address",
+              "[ ok ] net: virtio-net at " in boot8
+              and "mac 52:54:00:12:34:56, link up" in boot8, boot8)
+        out = s8.command("dhcp", timeout=20.0)
+        check("virtio-net: DHCP obtains an IPv4 lease from QEMU slirp",
+              "net: dhcp: ip 10.0.2.15 netmask 255.255.255.0 gateway 10.0.2.2 "
+              "dns 10.0.2.3" in out, out)
+        out = s8.command("net", timeout=10.0)
+        check("virtio-net: status shows the NIC and IPv4 configuration",
+              "net: virtio-net at " in out and "mac 52:54:00:12:34:56" in out
+              and "net: ip 10.0.2.15 netmask 255.255.255.0 gateway 10.0.2.2 "
+              "dns 10.0.2.3" in out, out)
+        out = s8.command("ping 10.0.2.2", timeout=20.0)
+        check("virtio-net: ICMP echo through the virtio-net NIC",
+              "ping: reply from 10.0.2.2: seq 1 bytes=56" in out
+              and "ping: 1 sent, 1 received, 0% loss" in out, out)
+    finally:
+        if not keep:
+            s8.close()
 
     if not keep:
         try:

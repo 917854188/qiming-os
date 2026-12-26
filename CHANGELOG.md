@@ -651,6 +651,25 @@ All notable user-visible changes are recorded here. The format follows
   143500 bytes (initrd 15426 -> 4105 bytes) and the ISO shrinks from
   585728 to 282624 bytes. Boot output and ramfs contents are unchanged;
   the suite still reports 229/228/227 checks.
+- Virtio-net NIC driver and an eighth QEMU session (M5 slice 6.2): new
+  polled legacy virtio-pci driver in `kernel/net.c` (`virtio_net_init` finds
+  `1af4:1000`, enables I/O and bus mastering, resets the device, negotiates
+  `VIRTIO_NET_F_MAC`, selects queue 0 (RX) and queue 1 (TX), reads the
+  256-entry queue sizes, allocates 4 KiB-aligned descriptor/available/used
+  rings and eight 2048-byte RX and TX buffers each, and sets
+  ACK|DRIVER|DRIVER_OK). Each RX descriptor carries the 10-byte legacy
+  `virtio_net_hdr` followed by the frame; `virtio_rx_frame` pops used entries
+  and replenishes the available ring, `virtio_tx_frame` posts a single
+  descriptor (virtio header + frame), kicks queue 1 and waits for the used
+  ring index. The MAC comes from device config offset 0x14; `nic_rx_frame`/
+  `nic_tx_frame` dispatch on `NIC_VIRTIO_NET`; `net_init` tries e1000/e1000e,
+  RTL8139 and virtio-net. `scripts/test.py` adds an eighth QEMU session with
+  `-netdev user,id=net0 -device virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56`
+  that checks the boot log (`[ ok ] net: virtio-net at 00:03.0, mac
+  52:54:00:12:34:56, link up`), DHCP, `net` status and `ping 10.0.2.2`
+  (four new checks; the suite reports 233/232/231 checks at
+  2048M/1536M/1024M, initrd unchanged at 38/15/6 files and minimal distro
+  32 files).
 - Test suite: `scripts/test.py` now boots QEMU twice (second session checks the
   `#PF` diagnostic), tests `dmesg`, shell `sleep`, high physmap, the extended
   selftest, nine boot-time checks for `/sbin/init` (started as pid 1,
@@ -739,8 +758,10 @@ All notable user-visible changes are recorded here. The format follows
   line, DHCP, `net` status and `ping`; a seventh QEMU session with `-device
   nvme -device nvme-ns` checks the controller/namespace boot lines, the QFS1
   mount on `nvme0`, `lsblk`, `blkread`, a persisted file and a write/read-back
-  round trip; defaults to `-m 2048M` (229 checks; `QEMU_MEM=1536M` gives 228,
-  `QEMU_MEM=1024M` gives 227), and CI runs the 2048M and 1536M matrices.
+  round trip; an eighth QEMU session with `-device virtio-net-pci` checks the
+  `virtio-net` boot line, DHCP, `net` status and `ping`; defaults to
+  `-m 2048M` (233 checks; `QEMU_MEM=1536M` gives 232, `QEMU_MEM=1024M` gives
+  231), and CI runs the 2048M and 1536M matrices.
 - Initrd contents: `/sbin/init`, `/bin/hello`, `/bin/sigtest`, `/bin/heaptest`,
   `/bin/devtest`, `/bin/sighandler`, `/bin/jobtest`, `/bin/socktest`,
   `/bin/permtest`, `/etc/hosts`, `/etc/motd`, `/etc/passwd`,

@@ -88,7 +88,8 @@ static u8 g_bus, g_dev, g_fn;
 static u8 g_mac[6];
 static int g_nic_up;
 static int g_link_up;
-enum { NIC_NONE = 0, NIC_E1000 = 1, NIC_RTL8139 = 2, NIC_E1000E = 3 };
+enum { NIC_NONE = 0, NIC_E1000 = 1, NIC_RTL8139 = 2, NIC_E1000E = 3,
+       NIC_VIRTIO_NET = 4 };
 static int g_nic_kind;
 static const char *g_nic_name = "none";
 
@@ -355,10 +356,308 @@ static int rtl_tx_frame(const u8 *frame, u16 len)
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Virtio-net driver (PCI 1af4:1000, legacy virtio-pci I/O BAR)        */
+/* ------------------------------------------------------------------ */
+
+#define VIRTIO_IO_DEV_FEATURES   0x00
+#define VIRTIO_IO_GUEST_FEATURES 0x04
+#define VIRTIO_IO_QUEUE_PFN      0x08
+#define VIRTIO_IO_QUEUE_NUM      0x0C
+#define VIRTIO_IO_QUEUE_SEL      0x0E
+#define VIRTIO_IO_QUEUE_NOTIFY   0x10
+#define VIRTIO_IO_STATUS         0x12
+#define VIRTIO_IO_ISR            0x13
+#define VIRTIO_IO_CONFIG         0x14
+
+#define VIRTIO_STATUS_ACK       1u
+#define VIRTIO_STATUS_DRIVER    2u
+#define VIRTIO_STATUS_DRIVER_OK 4u
+#define VIRTIO_NET_F_MAC        (1u << 5)
+
+#define VRING_DESC_F_WRITE 2u
+#define VRING_ALIGN        4096u
+#define VNET_RX_COUNT      8
+#define VNET_TX_COUNT      8
+#define VNET_BUF_SIZE      2048
+#define VNET_HDR_LEN       10
+
+struct vring_desc {
+    u64 addr;
+    u32 len;
+    u16 flags;
+    u16 next;
+} __attribute__((packed));
+
+struct vring_used_elem {
+    u32 id;
+    u32 len;
+} __attribute__((packed));
+
+struct virtio_net_state {
+    u16 io;
+    u16 qnum;
+    u8 *rx_ring;
+    u8 *tx_ring;
+    u64 rx_ring_phys;
+    u64 tx_ring_phys;
+    u8 *rx_bufs;
+    u8 *tx_bufs;
+    u64 rx_bufs_phys;
+    u64 tx_bufs_phys;
+    struct vring_desc *rx_desc;
+    struct vring_desc *tx_desc;
+    volatile u16 *rx_avail_idx;
+    volatile u16 *rx_avail_ring;
+    volatile u16 *rx_used_idx;
+    volatile struct vring_used_elem *rx_used_ring;
+    volatile u16 *tx_avail_idx;
+    volatile u16 *tx_avail_ring;
+    volatile u16 *tx_used_idx;
+    volatile struct vring_used_elem *tx_used_ring;
+    u16 rx_seen;
+    u16 tx_seen;
+    u32 tx_next;
+};
+
+static struct virtio_net_state g_vnet;
+
+static void vnet_barrier(void)
+{
+    __asm__ volatile("mfence" ::: "memory");
+}
+
+static u32 vnet_used_offset(u16 num)
+{
+    u64 off = 16ull * num + 4ull + 2ull * num;
+    off = (off + VRING_ALIGN - 1ull) & ~(u64)(VRING_ALIGN - 1u);
+    return (u32)off;
+}
+
+static u32 vnet_ring_bytes(u16 num)
+{
+    u64 total = (u64)vnet_used_offset(num) + 4ull + 8ull * num;
+    return (u32)((total + PAGE_SIZE - 1u) & ~(u64)(PAGE_SIZE - 1u));
+}
+
+static int vnet_queue_setup(int q, u16 io, u16 *out_num, u8 **out_ring,
+                            u64 *out_phys)
+{
+    outw((u16)(io + VIRTIO_IO_QUEUE_SEL), (u16)q);
+    u16 num = inw((u16)(io + VIRTIO_IO_QUEUE_NUM));
+    if (num < 8 || num > 256) {
+        kprintf("[warn] net: virtio-net queue %d has invalid size %u\n", q, num);
+        return -1;
+    }
+    u32 bytes = vnet_ring_bytes(num);
+    u32 pages = (bytes + PAGE_SIZE - 1u) / PAGE_SIZE;
+    u64 phys = pmm_alloc_frames(pages);
+    if (!phys) {
+        kprintf("[warn] net: out of frames for virtio-net queue %d\n", q);
+        return -1;
+    }
+    u8 *ring = (u8 *)phys_to_virt(phys);
+    memset(ring, 0, pages * PAGE_SIZE);
+    outl((u16)(io + VIRTIO_IO_QUEUE_PFN), (u32)(phys >> 12));
+    *out_num = num;
+    *out_ring = ring;
+    *out_phys = phys;
+    return 0;
+}
+
+static void vnet_rx_setup(void)
+{
+    u16 num = g_vnet.qnum;
+    u32 used_off = vnet_used_offset(num);
+    u8 *avail = g_vnet.rx_ring + 16u * num;
+    u8 *used = g_vnet.rx_ring + used_off;
+    g_vnet.rx_desc = (struct vring_desc *)g_vnet.rx_ring;
+    g_vnet.rx_avail_idx = (volatile u16 *)(avail + 2);
+    g_vnet.rx_avail_ring = (volatile u16 *)(avail + 4);
+    g_vnet.rx_used_idx = (volatile u16 *)(used + 2);
+    g_vnet.rx_used_ring = (volatile struct vring_used_elem *)(used + 4);
+    for (u32 i = 0; i < VNET_RX_COUNT; i++) {
+        struct vring_desc *d = &g_vnet.rx_desc[i];
+        d->addr = g_vnet.rx_bufs_phys + (u64)i * VNET_BUF_SIZE;
+        d->len = VNET_BUF_SIZE;
+        d->flags = VRING_DESC_F_WRITE;
+        d->next = 0;
+        g_vnet.rx_avail_ring[i] = (u16)i;
+    }
+    g_vnet.rx_seen = 0;
+    vnet_barrier();
+    *g_vnet.rx_avail_idx = (u16)VNET_RX_COUNT;
+    vnet_barrier();
+}
+
+static void vnet_tx_setup(void)
+{
+    u16 num = g_vnet.qnum;
+    u32 used_off = vnet_used_offset(num);
+    u8 *avail = g_vnet.tx_ring + 16u * num;
+    u8 *used = g_vnet.tx_ring + used_off;
+    g_vnet.tx_desc = (struct vring_desc *)g_vnet.tx_ring;
+    g_vnet.tx_avail_idx = (volatile u16 *)(avail + 2);
+    g_vnet.tx_avail_ring = (volatile u16 *)(avail + 4);
+    g_vnet.tx_used_idx = (volatile u16 *)(used + 2);
+    g_vnet.tx_used_ring = (volatile struct vring_used_elem *)(used + 4);
+    g_vnet.tx_seen = 0;
+    g_vnet.tx_next = 0;
+    vnet_barrier();
+}
+
+static int virtio_rx_frame(u8 *buf, u16 *out_len)
+{
+    if (!g_nic_up || g_nic_kind != NIC_VIRTIO_NET)
+        return 0;
+    if (*g_vnet.rx_used_idx == g_vnet.rx_seen)
+        return 0;
+    vnet_barrier();
+    u16 idx = (u16)(g_vnet.rx_seen % g_vnet.qnum);
+    u32 id = g_vnet.rx_used_ring[idx].id;
+    u32 ulen = g_vnet.rx_used_ring[idx].len;
+    g_vnet.rx_seen++;
+    int ok = 0;
+    if (id < VNET_RX_COUNT) {
+        if (ulen > VNET_HDR_LEN && ulen <= VNET_BUF_SIZE) {
+            u16 flen = (u16)(ulen - VNET_HDR_LEN);
+            if (flen > NET_FRAME_MAX)
+                flen = NET_FRAME_MAX;
+            memcpy(buf, g_vnet.rx_bufs + id * VNET_BUF_SIZE + VNET_HDR_LEN,
+                   flen);
+            *out_len = flen;
+            g_rx_packets++;
+            ok = 1;
+        }
+        u16 aidx = *g_vnet.rx_avail_idx;
+        g_vnet.rx_avail_ring[aidx % g_vnet.qnum] = (u16)id;
+        vnet_barrier();
+        *g_vnet.rx_avail_idx = (u16)(aidx + 1);
+        vnet_barrier();
+    }
+    return ok;
+}
+
+static int virtio_tx_frame(const u8 *frame, u16 len)
+{
+    if (!g_nic_up || g_nic_kind != NIC_VIRTIO_NET || len < 14 || len > 1514)
+        return -1;
+    u32 slot = g_vnet.tx_next;
+    u8 *b = g_vnet.tx_bufs + (u64)slot * VNET_BUF_SIZE;
+    memset(b, 0, VNET_HDR_LEN);
+    memcpy(b + VNET_HDR_LEN, frame, len);
+    struct vring_desc *d = &g_vnet.tx_desc[slot];
+    d->addr = g_vnet.tx_bufs_phys + (u64)slot * VNET_BUF_SIZE;
+    d->len = VNET_HDR_LEN + len;
+    d->flags = 0;
+    d->next = 0;
+    u16 aidx = *g_vnet.tx_avail_idx;
+    g_vnet.tx_avail_ring[aidx % g_vnet.qnum] = (u16)slot;
+    vnet_barrier();
+    *g_vnet.tx_avail_idx = (u16)(aidx + 1);
+    vnet_barrier();
+    outw((u16)(g_vnet.io + VIRTIO_IO_QUEUE_NOTIFY), 1);
+    int done = 0;
+    for (u32 i = 0; i < 2000000u; i++) {
+        if (*g_vnet.tx_used_idx != g_vnet.tx_seen) {
+            done = 1;
+            break;
+        }
+        __asm__ volatile("pause");
+    }
+    if (!done) {
+        kprintf("[warn] net: virtio-net transmit timed out\n");
+        return -1;
+    }
+    vnet_barrier();
+    g_vnet.tx_seen++;
+    g_vnet.tx_next = (slot + 1u) % VNET_TX_COUNT;
+    g_tx_packets++;
+    return 0;
+}
+
+static int virtio_net_init(void)
+{
+    u8 bus = 0, dev = 0, fn = 0;
+    if (pci_find(0x1AF4, 0x1000, &bus, &dev, &fn) != 0)
+        return -1;
+    u16 cmd = pci_read16(bus, dev, fn, 0x04);
+    cmd |= (1u << 0) | (1u << 2); /* I/O space + bus master */
+    pci_write16(bus, dev, fn, 0x04, cmd);
+    u32 bar0 = pci_read32(bus, dev, fn, 0x10);
+    if (!(bar0 & 1u)) {
+        kprintf("[warn] net: virtio-net BAR0 is not an I/O BAR (0x%08x)\n", bar0);
+        return -1;
+    }
+    u16 io = (u16)(bar0 & ~0x3u);
+    memset(&g_vnet, 0, sizeof(g_vnet));
+    g_vnet.io = io;
+
+    outb((u16)(io + VIRTIO_IO_STATUS), 0); /* reset */
+    for (int i = 0; i < 1000; i++)
+        __asm__ volatile("pause");
+    outb((u16)(io + VIRTIO_IO_STATUS), VIRTIO_STATUS_ACK);
+    outb((u16)(io + VIRTIO_IO_STATUS), VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER);
+
+    u32 feats = inl((u16)(io + VIRTIO_IO_DEV_FEATURES));
+    u32 guest = feats & VIRTIO_NET_F_MAC;
+    outl((u16)(io + VIRTIO_IO_GUEST_FEATURES), guest);
+
+    u16 rx_num = 0, tx_num = 0;
+    u8 *rx_ring = 0, *tx_ring = 0;
+    u64 rx_ring_phys = 0, tx_ring_phys = 0;
+    if (vnet_queue_setup(0, io, &rx_num, &rx_ring, &rx_ring_phys) != 0)
+        return -1;
+    if (vnet_queue_setup(1, io, &tx_num, &tx_ring, &tx_ring_phys) != 0)
+        return -1;
+    if (rx_num != tx_num) {
+        kprintf("[warn] net: virtio-net queue sizes differ (%u/%u)\n", rx_num, tx_num);
+        return -1;
+    }
+    g_vnet.qnum = rx_num;
+    g_vnet.rx_ring = rx_ring;
+    g_vnet.tx_ring = tx_ring;
+    g_vnet.rx_ring_phys = rx_ring_phys;
+    g_vnet.tx_ring_phys = tx_ring_phys;
+
+    u32 buf_pages = (u32)(VNET_RX_COUNT * VNET_BUF_SIZE) / PAGE_SIZE;
+    g_vnet.rx_bufs_phys = pmm_alloc_frames(buf_pages);
+    g_vnet.tx_bufs_phys = pmm_alloc_frames(buf_pages);
+    if (!g_vnet.rx_bufs_phys || !g_vnet.tx_bufs_phys) {
+        kprintf("[warn] net: out of frames for virtio-net buffers\n");
+        return -1;
+    }
+    g_vnet.rx_bufs = (u8 *)phys_to_virt(g_vnet.rx_bufs_phys);
+    g_vnet.tx_bufs = (u8 *)phys_to_virt(g_vnet.tx_bufs_phys);
+    memset(g_vnet.rx_bufs, 0, buf_pages * PAGE_SIZE);
+    memset(g_vnet.tx_bufs, 0, buf_pages * PAGE_SIZE);
+
+    vnet_rx_setup();
+    vnet_tx_setup();
+    for (int i = 0; i < 6; i++)
+        g_mac[i] = inb((u16)(io + VIRTIO_IO_CONFIG + i));
+    outb((u16)(io + VIRTIO_IO_STATUS),
+         VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER | VIRTIO_STATUS_DRIVER_OK);
+
+    g_bus = bus;
+    g_dev = dev;
+    g_fn = fn;
+    g_nic_kind = NIC_VIRTIO_NET;
+    g_nic_name = "virtio-net";
+    g_link_up = 1;
+    g_nic_up = 1;
+    kprintf("[ ok ] net: %s at %02x:%02x.%u, mac %02x:%02x:%02x:%02x:%02x:%02x, link %s\n",
+            g_nic_name, g_bus, g_dev, g_fn, g_mac[0], g_mac[1], g_mac[2], g_mac[3],
+            g_mac[4], g_mac[5], g_link_up ? "up" : "down");
+    return 0;
+}
+
 static int nic_rx_frame(u8 *buf, u16 *out_len)
 {
     if (g_nic_kind == NIC_RTL8139)
         return rtl_rx_frame(buf, out_len);
+    if (g_nic_kind == NIC_VIRTIO_NET)
+        return virtio_rx_frame(buf, out_len);
     return e1000_rx_frame(buf, out_len);
 }
 
@@ -366,8 +665,11 @@ static int nic_tx_frame(const u8 *frame, u16 len)
 {
     if (g_nic_kind == NIC_RTL8139)
         return rtl_tx_frame(frame, len);
+    if (g_nic_kind == NIC_VIRTIO_NET)
+        return virtio_tx_frame(frame, len);
     return e1000_tx_frame(frame, len);
 }
+
 
 static void network_pump(void);
 
@@ -588,6 +890,8 @@ void net_init(void)
     if (e1000_init() == 0)
         return;
     if (rtl8139_init() == 0)
+        return;
+    if (virtio_net_init() == 0)
         return;
     kprintf("[ ok ] net: no supported NIC found (networking disabled)\n");
 }
